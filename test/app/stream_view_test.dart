@@ -4,6 +4,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sinan/src/app/providers.dart';
@@ -15,6 +16,7 @@ import 'package:sinan/src/data/settings_store.dart';
 import 'package:sinan/src/data/stream_store.dart';
 import 'package:sinan/src/domain/note.dart';
 import 'package:sinan/src/theme/app_theme.dart';
+import 'package:sinan/src/theme/tokens.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
 
 /// 灵感界面：卡片墙（2026-11-17 由按日分组的时间流改版）、灵感内搜索、
@@ -369,6 +371,30 @@ void main() {
     expect(find.text('一条灵感'), findsOneWidget);
     expect(find.text('甲'), findsNothing, reason: '灵感不读笔记数据（单向）');
     expect(find.text('乙'), findsNothing);
+  });
+
+  testWidgets('两侧留白恒 50：AI 开合 / 窗口宽窄都不变', (WidgetTester tester) async {
+    seed('a', '一条灵感', DateTime.now());
+    await pumpView(tester); // 默认 aiPanelOpenProvider = true
+
+    double horizontalMargin() {
+      final MasonryGridView grid = tester.widget<MasonryGridView>(
+        find.byType(MasonryGridView),
+      );
+      return (grid.padding! as EdgeInsets).left;
+    }
+
+    expect(horizontalMargin(), Tokens.streamMargin, reason: 'AI 打开 ⇒ 50');
+
+    // 关掉 AI：仍是 50。
+    container.read(aiPanelOpenProvider.notifier).close();
+    await tester.pumpAndSettle();
+    expect(horizontalMargin(), Tokens.streamMargin, reason: 'AI 关 ⇒ 50');
+
+    // 窄窗（900）：仍是 50 —— 2026-11-24 用户定「宽窄统一」。
+    tester.view.physicalSize = const Size(900, 900);
+    await tester.pumpAndSettle();
+    expect(horizontalMargin(), Tokens.streamMargin, reason: '窄窗 ⇒ 50');
   });
 
   test('版式闸门：灵感页零外投影 / 零模糊 / 零 Opacity（Bauhaus 口径）', () {

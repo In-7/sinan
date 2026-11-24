@@ -120,7 +120,13 @@ class _AskRailState extends ConsumerState<AskRail> {
                 ),
               ),
             ),
-            Container(height: 1, color: AppTheme.divider(scheme)),
+            // 与**列表**同一条淡分割线（2026-11-24 用户定）：
+            // 用 `Bauhaus.dividerSoft`（墨 7%/8%）而不是 `AppTheme.divider`
+            // （outlineVariant@0.6 + 保底对比度，太重，在大面积白面上像一条框）。
+            Container(
+              height: 1,
+              color: Bauhaus.dividerSoft(scheme.brightness),
+            ),
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(

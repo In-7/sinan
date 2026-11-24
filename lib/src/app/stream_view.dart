@@ -271,6 +271,12 @@ class _StreamViewState extends ConsumerState<StreamView> {
       }
     });
 
+    // 页面两侧留白（2026-11-24 用户定，**仅灵感页**）：**恒 50**——
+    // 宽窄窗口不分档，AI 面板开合也不变（用户定："打开后边距不变也是 50"）。
+    //
+    // 笔记 / 画布**不参与**：它们本来就由 `AppSettings.contentWidth`
+    //（688 / 768 / 1008）按块居中收窄，再加页面留白是双重内缩。
+    const double margin = Tokens.streamMargin;
     return Padding(
       // 上留白 **4**（2026-11-24 用户定：与 AI 头部同口径）——页眉行高 28 +
       // 上下各 4 = **36** 的顶部带，行中心 y=18，与 AI 面板的标题 / 折叠钮
@@ -283,13 +289,16 @@ class _StreamViewState extends ConsumerState<StreamView> {
           // 条数 / 搜索 / 选择是"这一页的工具栏"，写在纸上就是页眉——先于
           // 书写区出现，眼睛从左上角顺着读下来。空库时整行不出现。
           if (focusId != null)
-            _pageColumn(_focusHeader())
+            _pageColumn(_focusHeader(), margin)
           else if (_selectMode)
-            _pageColumn(_selectionToolbar(flow.visibleIds))
+            _pageColumn(_selectionToolbar(flow.visibleIds), margin)
           else if (_query.isNotEmpty ||
               flow.open.isNotEmpty ||
               flow.archived.isNotEmpty)
-            _pageColumn(_listHeader(flow.open.length, flow.archivedTotal)),
+            _pageColumn(
+              _listHeader(flow.open.length, flow.archivedTotal),
+              margin,
+            ),
           if (focusId != null ||
               _selectMode ||
               _query.isNotEmpty ||
@@ -297,7 +306,7 @@ class _StreamViewState extends ConsumerState<StreamView> {
               flow.archived.isNotEmpty)
             const SizedBox(height: Tokens.spaceSm),
           // 书写区**永远在**：即便正在看归档面板，这一页的主任务还是"记"。
-          _pageColumn(_CaptureBar(onSubmit: _capture)),
+          _pageColumn(_CaptureBar(onSubmit: _capture), margin),
           // 输入块下方 24：与页首 48 一起构成长短边，书写区自然浮在"纸面上"。
           const SizedBox(height: Tokens.spaceXl),
           Expanded(
@@ -309,6 +318,7 @@ class _StreamViewState extends ConsumerState<StreamView> {
                       searching: _query.trim().isNotEmpty,
                       archivedCount: flow.archived.length,
                     ),
+                    margin,
                   )
                 else
                   // `builder`（不是 `children`）：条目再多也只构建视口内那几行
@@ -331,13 +341,13 @@ class _StreamViewState extends ConsumerState<StreamView> {
                   LayoutBuilder(
                     builder: (BuildContext context, BoxConstraints c) =>
                         MasonryGridView.count(
-                          crossAxisCount: _wallColumns(c.maxWidth),
+                          crossAxisCount: _wallColumns(c.maxWidth, margin),
                           mainAxisSpacing: Tokens.cardGridSpacing,
                           crossAxisSpacing: Tokens.cardGridSpacing,
                           padding: const EdgeInsets.fromLTRB(
-                            Tokens.gridMargin,
+                            Tokens.streamMargin,
                             0,
-                            Tokens.gridMargin,
+                            Tokens.streamMargin,
                             72,
                           ),
                           itemCount: flow.shown.length,
@@ -362,22 +372,25 @@ class _StreamViewState extends ConsumerState<StreamView> {
     );
   }
 
-  /// 页面内容的**水平栅格**：左右 `gridMargin` 呼吸，**铺满可用宽**。
+  /// 页面内容的**水平栅格**：左右 `margin` 呼吸，**铺满可用宽**。
   ///
   /// 2026-11-17 卡片墙改版起不再是「640 阅读列居中」：页眉 / 书写区 / 卡片墙
   /// 同一栅格锚点，整页读作一块板（卡片墙是全宽版式，顶部缩在 640 里会散）。
   /// 滚动视口仍整卡宽（见 build 的 ListView）⇒ 滚动条贴边、留白也能滚。
-  Widget _pageColumn(Widget child) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: Tokens.gridMargin),
+  ///
+  /// [margin] 由 build 按 AI 开合给出（关 48 / 开 24，见 build 里的注释）——
+  /// 页眉与卡片墙必须是**同一个值**，否则顶部与卡片的左缘错开。
+  Widget _pageColumn(Widget child, double margin) => Padding(
+    padding: EdgeInsets.symmetric(horizontal: margin),
     child: SizedBox(width: double.infinity, child: child),
   );
 
   /// 卡片墙列数（2026-11-17）：按**可用宽**自适应，不按窗口宽——
   /// AI 栏在 <1000 会自动收起、内容反而变宽，按窗口宽定列会在
   /// 1000~1150 这段（AI 开着、内容最窄）排成 ~264px 的碎卡。
-  /// 账：可用宽 = 容器宽 − 2×gridMargin(24)；两列舒适区卡宽 340~540。
-  int _wallColumns(double maxWidth) {
-    final double u = maxWidth - Tokens.gridMargin * 2;
+  /// 账：可用宽 = 容器宽 − 2×[margin]；两列舒适区卡宽 340~540。
+  int _wallColumns(double maxWidth, double margin) {
+    final double u = maxWidth - margin * 2;
     if (u < 680) return 1;
     if (u < 1100) return 2;
     return 3;
@@ -1599,113 +1612,113 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                       button: !widget.archived,
                       selected: widget.selectMode ? marked : null,
                       label: widget.item.text,
-                  child: widget.archived
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            ExcludeSemantics(
-                              child: Text(
-                                widget.item.text.trim().isNotEmpty
-                                    ? widget.item.text
-                                    : '（空）',
-                                maxLines: 8,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: Bauhaus.inkMuted(brightness),
-                                  height: 1.6,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: Tokens.spaceSm),
-                            // 归档行的细脚注。**不设删除**（2026-11-17 用户定：
-                            // 归档 = 已转为笔记/画布，内容有落地，这里是历史记录）。
-                            ExcludeSemantics(
-                              child: Text(
-                                '归档于 ${_dateClock(widget.item.archivedAt ?? widget.item.createdAt)}',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: Bauhaus.inkMuted(brightness),
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      : Stack(
-                          children: <Widget>[
-                            // 正文 **全文零截断**（2026-11-17 用户定"看全部"）——
-                            // 一眼概览的原始目标就是不截断。它是 Stack 里唯一
-                            // 非定位子节点 ⇒ 卡高由内容决定。正文由外层
-                            // [Semantics.label] 朗读（整卡一起念），这里排除，免得
-                            // "标签 + 正文"念两遍。
-                            ExcludeSemantics(
-                              child: Text(
-                                // 空卡（flomo 式，清空后保留）：淡灰占位，保证
-                                // 仍可见、可点、能重新编辑，而不是一行纯空白。
-                                widget.item.text.trim().isNotEmpty
-                                    ? widget.item.text
-                                    : '（空）',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: widget.item.text.trim().isEmpty
-                                      ? Bauhaus.inkMuted(brightness)
-                                      : Bauhaus.ink(brightness),
-                                  height: 1.6,
-                                ),
-                              ),
-                            ),
-                            // 附件计数角标（右上角常显）：「这条有图/视频」是
-                            // **内容信号**不是元数据——长文里附件往往是这条的重点
-                            // （2026-11-17 用户定脚注撤、角标留；视频 Tier 0 起
-                            // 图/视频分开计数）。
-                            if (attachments.isNotEmpty)
-                              Positioned(
-                                top: 0,
-                                right: 0,
-                                child: ExcludeSemantics(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      if (imageCount > 0)
-                                        _countChip(
-                                          theme,
-                                          brightness,
-                                          '$imageCount 图',
-                                        ),
-                                      if (videoCount > 0) ...<Widget>[
-                                        if (imageCount > 0)
-                                          const SizedBox(
-                                            width: Tokens.spaceXxs,
-                                          ),
-                                        _countChip(
-                                          theme,
-                                          brightness,
-                                          '$videoCount 视频',
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            // 多选勾选框：覆盖在左上角（多选模式才出现）——
-                            // 脚注撤掉后勾选指示挪这儿，合并入口仍靠它。
-                            if (widget.selectMode)
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: bg,
-                                    borderRadius: BorderRadius.circular(
-                                      Tokens.radiusXxs,
+                      child: widget.archived
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                ExcludeSemantics(
+                                  child: Text(
+                                    widget.item.text.trim().isNotEmpty
+                                        ? widget.item.text
+                                        : '（空）',
+                                    maxLines: 8,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: Bauhaus.inkMuted(brightness),
+                                      height: 1.6,
                                     ),
                                   ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(2),
-                                    child: _SelectBox(selected: marked),
+                                ),
+                                const SizedBox(height: Tokens.spaceSm),
+                                // 归档行的细脚注。**不设删除**（2026-11-17 用户定：
+                                // 归档 = 已转为笔记/画布，内容有落地，这里是历史记录）。
+                                ExcludeSemantics(
+                                  child: Text(
+                                    '归档于 ${_dateClock(widget.item.archivedAt ?? widget.item.createdAt)}',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: Bauhaus.inkMuted(brightness),
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
+                              ],
+                            )
+                          : Stack(
+                              children: <Widget>[
+                                // 正文 **全文零截断**（2026-11-17 用户定"看全部"）——
+                                // 一眼概览的原始目标就是不截断。它是 Stack 里唯一
+                                // 非定位子节点 ⇒ 卡高由内容决定。正文由外层
+                                // [Semantics.label] 朗读（整卡一起念），这里排除，免得
+                                // "标签 + 正文"念两遍。
+                                ExcludeSemantics(
+                                  child: Text(
+                                    // 空卡（flomo 式，清空后保留）：淡灰占位，保证
+                                    // 仍可见、可点、能重新编辑，而不是一行纯空白。
+                                    widget.item.text.trim().isNotEmpty
+                                        ? widget.item.text
+                                        : '（空）',
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: widget.item.text.trim().isEmpty
+                                          ? Bauhaus.inkMuted(brightness)
+                                          : Bauhaus.ink(brightness),
+                                      height: 1.6,
+                                    ),
+                                  ),
+                                ),
+                                // 附件计数角标（右上角常显）：「这条有图/视频」是
+                                // **内容信号**不是元数据——长文里附件往往是这条的重点
+                                // （2026-11-17 用户定脚注撤、角标留；视频 Tier 0 起
+                                // 图/视频分开计数）。
+                                if (attachments.isNotEmpty)
+                                  Positioned(
+                                    top: 0,
+                                    right: 0,
+                                    child: ExcludeSemantics(
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          if (imageCount > 0)
+                                            _countChip(
+                                              theme,
+                                              brightness,
+                                              '$imageCount 图',
+                                            ),
+                                          if (videoCount > 0) ...<Widget>[
+                                            if (imageCount > 0)
+                                              const SizedBox(
+                                                width: Tokens.spaceXxs,
+                                              ),
+                                            _countChip(
+                                              theme,
+                                              brightness,
+                                              '$videoCount 视频',
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                // 多选勾选框：覆盖在左上角（多选模式才出现）——
+                                // 脚注撤掉后勾选指示挪这儿，合并入口仍靠它。
+                                if (widget.selectMode)
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: bg,
+                                        borderRadius: BorderRadius.circular(
+                                          Tokens.radiusXxs,
+                                        ),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(2),
+                                        child: _SelectBox(selected: marked),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                     ),
                   ),
                 ],

@@ -270,11 +270,10 @@ class HomeScreen extends ConsumerWidget {
               // 内容卡左缘 + 12px 呼吸（见上方 [historyInset]）；位置稳定，
               // 不随列表折叠 / 视图切换移动。
               leadingInset: historyInset,
-              // 问笔记（AI）开合钮始终露出（紧贴最小化左）；未配 AI 时点按由
-              // `ai.ask` 命令兜底报错，同原工作区右角钮口径。
-              // 设置 2026-11-01 搬去最左 [AppIconRail] 底部（与回收站同组）；
-              // 顶条右簇只剩问笔记一枚，仍紧贴最小化左、与窗控成组。
-              trailing: const <Widget>[_AskTitleBarButton()],
+              // 右簇**空**（2026-11-24 用户定）：问笔记开合已由内容卡右上角的
+              // [AiCollapseButton] 接管（与左侧折叠钮对称、固定槽）。设置
+              // 2026-11-01 搬去最左 [AppIconRail] 底部（与回收站同组）。
+              trailing: const <Widget>[],
             ),
             // 工作区：浮面卡**右 / 下各 4px 环缝**（顶与左 0——2026-10-15 用户定），
             // 四角 8px 圆角；AI 打开时主卡 + 4 缝 + AI 卡（右 dock、推开内容）。
@@ -739,50 +738,6 @@ class _AiRailSlot extends StatelessWidget {
 /// 顶条右簇的「问笔记（AI）」开合钮：2026-10-16 用户定从工作区右角搬来，落在
 /// `trailing` 的设置之后、最小化之前。仍是 AI 面板（[AskRail]）的**唯一**开合入口，
 /// 始终露出（未配 AI 时点按由 `ai.ask` 命令兜底报错，同原右角钮口径）；开态披中性 tint。
-class _AskTitleBarButton extends ConsumerWidget {
-  const _AskTitleBarButton();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool open = ref.watch(aiPanelOpenProvider);
-    // 窄窗禁用（2026-11-14 用户定）：右栏会挤掉本就紧张的正文宽度，且窄窗
-    // 以阅读为主、极少用 AI。置灰 + tooltip 说实话，与 [SidebarCollapseButton]
-    // 的窄窗口径一致；命令层（Ctrl+J）的误开由 [HomeScreen] 复位开关兜住。
-    final bool railFits =
-        MediaQuery.sizeOf(context).width >= Tokens.askRailBreakpoint;
-    return IconButton(
-      icon: const tabler.Sparkles(
-        height: Tokens.iconMd,
-        width: Tokens.iconMd,
-        strokeWidth: 1.5,
-      ),
-      tooltip: railFits
-          ? '问笔记（Ctrl+J）'
-          : '问笔记（窗口宽度需 ≥ ${Tokens.askRailBreakpoint.toInt()}）',
-      style: IconButton.styleFrom(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Tokens.radiusButton),
-        ),
-        minimumSize: const Size.square(Tokens.chromeButtonSize),
-        maximumSize: const Size(
-          Tokens.chromeButtonSize + 8,
-          Tokens.chromeButtonSize,
-        ),
-        padding: EdgeInsets.zero,
-        iconSize: Tokens.iconMd,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: open
-            ? AppTheme.navSelectedTint(scheme.onSurface)
-            : Colors.transparent,
-      ),
-      onPressed: railFits
-          ? () => unawaited(runCommandById(ref, 'ai.ask'))
-          : null,
-    );
-  }
-}
-
 /// 折叠钮在内容卡左上角的**纵向内缩**（4px）：一是卡片左上角是 [_kPanelRadius] 的
 /// 圆角、钮贴边会被切掉一角；二是**与编辑页按钮带的上留白同值**
 ///（`note_editor_view_appflowy` 的 `_kHeaderActionTopPadding` = 4）⇒ 列表头这枚钮

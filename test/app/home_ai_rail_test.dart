@@ -9,6 +9,7 @@ import 'package:sinan/src/app/settings_panel.dart' show appNavigatorKey;
 import 'package:sinan/src/data/database.dart';
 import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/data/settings_store.dart';
+import 'package:sinan/src/theme/app_icon_button.dart';
 import 'package:sinan/src/theme/app_theme.dart';
 import 'package:sinan/src/theme/tokens.dart';
 // 只取 Database / sqlite3：sqlite3 还导出一个 `Row`，与 Flutter 的 Row 撞名。
@@ -90,9 +91,10 @@ void main() {
     });
   }
 
-  /// AI 开关的**位置闸门**：2026-10-16 用户定它从工作区右角搬进顶条 `trailing`
-  /// （设置右、最小化左），仍是 AI 轨唯一开合入口，开合走 [aiPanelOpenProvider]。
-  testWidgets('宽窗：顶条 `trailing` 有「问笔记」钮，点开右轨', (WidgetTester tester) async {
+  /// AI 开关的**位置闸门**（2026-11-24 用户定）：从顶条 `trailing` 搬到
+  /// **内容卡右上角**——与左侧列表折叠钮同一套几何（固定槽、开合不移动），
+  /// 顶条右簇因此清空。开合仍走 [aiPanelOpenProvider] 单布尔。
+  testWidgets('宽窗：AI 折叠钮在内容卡右上角，与左侧折叠钮对称', (WidgetTester tester) async {
     setSurfaceSize(tester, 1200, 900);
     mockWindowManager(tester);
     final ProviderContainer container = buildContainer();
@@ -100,19 +102,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    final Finder ai = find.byTooltip('问笔记（Ctrl+J）');
-    expect(ai, findsOneWidget, reason: '顶条必须有可见的 AI 钮');
+    // 默认展开 ⇒ tooltip 是「收起」。
+    final Finder ai = find.byTooltip('收起 AI 面板');
+    expect(ai, findsOneWidget, reason: '工作区必须有可见的 AI 折叠钮');
 
-    // 在 32 顶条内（贴顶、占满条高），且紧贴最小化左侧（与窗控成组）。
     final Rect aiRect = tester.getRect(ai);
-    expect(aiRect.top, lessThan(32), reason: 'AI 钮在顶条内（已搬入）');
-    expect(aiRect.bottom, lessThanOrEqualTo(32.5), reason: '占满顶条高');
+    expect(aiRect.top, greaterThanOrEqualTo(32), reason: '已从顶条搬进工作区');
 
-    final Rect minRect = tester.getRect(find.byTooltip('最小化'));
+    // 右边距 = collapseButtonInset（与左侧折叠钮同一档）。
+    final double screenW =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
     expect(
-      minRect.left - aiRect.right,
-      inInclusiveRange(-0.5, 4),
-      reason: '问笔记紧贴最小化左侧',
+      screenW - aiRect.right,
+      closeTo(Tokens.collapseButtonInset, 1),
+      reason: '与左侧折叠钮同边距',
+    );
+
+    // 与左侧折叠钮**同规格**：同一热区尺寸、同一条水平线（顶条 32 + 上内缩 4）。
+    // 灵感页不渲染左侧折叠钮（无列表列），故按 token 断言而不是比控件。
+    expect(aiRect.size, const Size.square(Tokens.headerActionSize));
+    expect(
+      aiRect.top,
+      closeTo(32 + Tokens.spaceXs, 1),
+      reason: '与左侧折叠钮同一条水平线（顶条高度 + 上内缩）',
     );
 
     // 2026-11-17 用户定：宽窗启动**默认展开**（灵感页与问笔记同屏对照是常态；
@@ -120,7 +132,9 @@ void main() {
     expect(container.read(aiPanelOpenProvider), isTrue);
   });
 
-  testWidgets('宽窗：顶条「问笔记」开合右轨；关闭收 0 宽、开态披 tint', (WidgetTester tester) async {
+  testWidgets('宽窗：AI 折叠钮开合右轨；关闭收 0 宽、钮位置不动', (
+    WidgetTester tester,
+  ) async {
     setSurfaceSize(tester, 1200, 900);
     mockWindowManager(tester);
     final ProviderContainer container = buildContainer();
@@ -143,27 +157,23 @@ void main() {
       reason: '默认展开 ⇒ 340 卡 + 4 左缝',
     );
 
-    final Finder ai = find.byTooltip('问笔记（Ctrl+J）');
-    final Finder button = find
-        .ancestor(of: ai, matching: find.byType(IconButton))
-        .first;
-    // 顶条开关走 IconButton.styleFrom ⇒ 底色在 style 上（不是 AnimatedContainer
-    // 的 decoration），按状态集 resolve。
-    Color? bg() => tester
-        .widget<IconButton>(button)
-        .style
-        ?.backgroundColor
-        ?.resolve(<WidgetState>{});
+    // 折叠钮**位置固定**（2026-11-24 用户定：与左侧折叠钮同口径）——
+    // 开合前后矩形必须逐位相同。
+    final Finder ai = find.byTooltip('收起 AI 面板');
+    final Rect before = tester.getRect(ai);
+
     // 先收起（默认是开的）——下面走一遍完整的「关 → 开 → 关」。
     await tester.tap(ai);
     await tester.pumpAndSettle(); // 200ms 宽度动画走完
     expect(container.read(aiPanelOpenProvider), isFalse);
     expect(tester.getSize(slot).width, 0, reason: '关闭收 0 宽（内容被裁掉、点不着）');
+    expect(
+      tester.getRect(find.byTooltip('展开 AI 面板')),
+      before,
+      reason: '收起后钮不移动（原地变成「展开」）',
+    );
 
-    // 关闭态透明（不能落到 surface 的近黑 ⇒ 黑方块）。
-    expect(bg(), Colors.transparent);
-
-    await tester.tap(ai);
+    await tester.tap(find.byTooltip('展开 AI 面板'));
     await tester.pumpAndSettle(); // 200ms 宽度动画走完
 
     expect(container.read(aiPanelOpenProvider), isTrue);
@@ -185,15 +195,9 @@ void main() {
       isTrue,
       reason: '开轨即聚焦提问框',
     );
-    // 开态披一档中性 tint：它是个开/关，得如实显示现在开着
-    //（[AiRailToggleButton] 写的正是 navSelectedTint）。
-    expect(
-      bg(),
-      AppTheme.navSelectedTint(AppTheme.light().colorScheme.onSurface),
-    );
 
     // 再点一次 ⇒ 收起（同一个按钮管开也管关）。
-    await tester.tap(ai);
+    await tester.tap(find.byTooltip('收起 AI 面板'));
     await tester.pumpAndSettle();
     expect(container.read(aiPanelOpenProvider), isFalse);
     expect(tester.getSize(slot).width, 0);
@@ -208,17 +212,17 @@ void main() {
     await tester.pumpWidget(app(container));
     await tester.pumpAndSettle();
 
-    // 入口置灰：tooltip 说实话，IconButton.onPressed 为 null。
-    final Finder ai = find.byTooltip('问笔记（窗口宽度需 ≥ 1000）');
+    // 入口置灰：tooltip 说实话，AppIconButton.onPressed 为 null。
+    final Finder ai = find.byTooltip('展开 AI 面板（窗口宽度需 ≥ 1000）');
     expect(ai, findsOneWidget, reason: '窄窗应给出可解释的禁用提示');
     expect(
       tester
-          .widget<IconButton>(
-            find.ancestor(of: ai, matching: find.byType(IconButton)).first,
+          .widget<AppIconButton>(
+            find.ancestor(of: ai, matching: find.byType(AppIconButton)).first,
           )
           .onPressed,
       isNull,
-      reason: '窄窗禁用问笔记',
+      reason: '窄窗禁用 AI 面板',
     );
 
     // 命令层仍只翻布尔（不判宽度）⇒ 外壳负责立刻复位，避免拖宽后突然弹出。

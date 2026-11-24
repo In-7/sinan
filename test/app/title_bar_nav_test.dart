@@ -195,21 +195,18 @@ void main() {
     expect(strip.right, closeTo(1200, 0.5));
     expect(strip.height, closeTo(32, 0.5));
 
-    // 右簇：问笔记紧贴「最小化」左侧（与窗控成组）。**设置 2026-11-01 搬去最左
-    // [AppIconRail] 底部**（与回收站同组，对齐 VS Code / Obsidian 的左下角惯例），
-    // 顶条不再有它。问笔记仍以 [aiPanelOpenProvider] 单布尔开合。
+    // 右簇**已清空**（2026-11-24 用户定）：问笔记开合搬去内容卡右上角的
+    // [AiCollapseButton]；设置 2026-11-01 搬去最左 [AppIconRail] 底部。
+    // 顶条只剩窗控（最小化 / 最大化 / 关闭）。
     final Rect minRect = tester.getRect(find.byTooltip('最小化'));
-    final Rect aiRect = tester.getRect(find.byTooltip('问笔记（Ctrl+J）'));
-    // 两钮都在 32 顶条内（贴顶、占满条高）。
-    for (final Rect r in <Rect>[aiRect, minRect]) {
-      expect(r.top, lessThan(32), reason: '钮在 32 顶条内');
-      expect(r.bottom, lessThanOrEqualTo(32.5), reason: '钮占满顶条高');
-    }
-    // 顺序：问笔记 → 最小化，问笔记紧贴窗控（与窗控成组）。
+    expect(minRect.top, lessThan(32), reason: '窗控仍在 32 顶条内');
     expect(
-      minRect.left - aiRect.right,
-      inInclusiveRange(-0.5, 4),
-      reason: '问笔记紧贴最小化左侧',
+      find.descendant(
+        of: find.byType(WindowStrip),
+        matching: find.byTooltip('收起 AI 面板'),
+      ),
+      findsNothing,
+      reason: '问笔记不再占顶条（改由工作区内容卡右上角的折叠钮承载）',
     );
     expect(
       find.descendant(
