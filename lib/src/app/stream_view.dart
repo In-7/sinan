@@ -21,15 +21,19 @@ import '../media/attachment_file_chip.dart';
 import '../media/media_kind.dart';
 import '../media/pending_media.dart';
 import '../notes/services/note_media_service.dart';
+import '../theme/app_icon_button.dart';
 import '../theme/app_theme.dart';
 import '../theme/focus_ring.dart';
 import '../theme/tokens.dart';
 import 'providers.dart'
     show
+        StreamViewMode,
         appDataDirProvider,
         streamAttachmentsProvider,
         streamFocusProvider,
-        streamProvider;
+        streamProvider,
+        streamViewModeProvider;
+import 'stream_deck_view.dart';
 import 'stream_delete.dart';
 import 'stream_export.dart';
 import 'stream_ledger_panel.dart' show showStreamLedger;
@@ -79,6 +83,10 @@ class _StreamViewState extends ConsumerState<StreamView> {
   /// 多选合并：进入后点击行 = 勾选，不再展开编辑。
   bool _selectMode = false;
   final Set<String> _selected = <String>{};
+
+  /// **翻卡视图**的当前索引（0 = 最新；新→旧）。瞬态：不落库、不写条目状态。
+  /// 切回列表 / 重新进卡组时保留（用户定"位置互认"）。
+  int _deckIndex = 0;
 
   /// 卡片墙里**就地编辑**的那一条（2026-11-17：同列宽、随内容长高，不跨列）。
   /// 单值 ⇒ 同时只展开一张。换卡时旧卡的失焦保存是异步的，收尾**只清自己**
@@ -271,104 +279,154 @@ class _StreamViewState extends ConsumerState<StreamView> {
       }
     });
 
-    // 页面两侧留白（2026-11-24 用户定，**仅灵感页**）：**恒 50**——
-    // 宽窄窗口不分档，AI 面板开合也不变（用户定："打开后边距不变也是 50"）。
+    // 页面两侧留白（2026-11-24 定 50；2026-11-25 用户定 **90**，**仅灵感页**）。
+    //
+    // ⚠️ 必须用**本页实际可用宽**（[LayoutBuilder] 的约束）来算，不能拿窗口宽
+    // 减 chrome 反推：灵感页没有列表列、AI 面板可开可合，任何"减多少"都会算错
+    //（2026-11-25 实报"没看到很宽的地方"就是减了不存在的 240 列表列）。
+    //
+    // 夹取规则：先保「页眉能排下」的 420，剩下的对半分给两侧，上限 90、下限 4。
+    // 宽窗（可用 ≥ 600）恒为 90 —— 与用户要的视觉一致。
     //
     // 笔记 / 画布**不参与**：它们本来就由 `AppSettings.contentWidth`
     //（688 / 768 / 1008）按块居中收窄，再加页面留白是双重内缩。
-    const double margin = Tokens.streamMargin;
-    return Padding(
-      // 上留白 **4**（2026-11-24 用户定：与 AI 头部同口径）——页眉行高 28 +
-      // 上下各 4 = **36** 的顶部带，行中心 y=18，与 AI 面板的标题 / 折叠钮
-      // 同一条中心线。下 0、左右 0，留白区域也要能滚（见 [_pageColumn]）。
-      padding: const EdgeInsets.only(top: Tokens.spaceXs),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          // **列表头挪到输入框之上**（2026-10-18 用户定，对齐 flomo 的版式）：
-          // 条数 / 搜索 / 选择是"这一页的工具栏"，写在纸上就是页眉——先于
-          // 书写区出现，眼睛从左上角顺着读下来。空库时整行不出现。
-          if (focusId != null)
-            _pageColumn(_focusHeader(), margin)
-          else if (_selectMode)
-            _pageColumn(_selectionToolbar(flow.visibleIds), margin)
-          else if (_query.isNotEmpty ||
-              flow.open.isNotEmpty ||
-              flow.archived.isNotEmpty)
-            _pageColumn(
-              _listHeader(flow.open.length, flow.archivedTotal),
-              margin,
-            ),
-          if (focusId != null ||
-              _selectMode ||
-              _query.isNotEmpty ||
-              flow.open.isNotEmpty ||
-              flow.archived.isNotEmpty)
-            const SizedBox(height: Tokens.spaceSm),
-          // 书写区**永远在**：即便正在看归档面板，这一页的主任务还是"记"。
-          _pageColumn(_CaptureBar(onSubmit: _capture), margin),
-          // 输入块下方 24：与页首 48 一起构成长短边，书写区自然浮在"纸面上"。
-          const SizedBox(height: Tokens.spaceXl),
-          Expanded(
-            child: Stack(
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double margin = ((constraints.maxWidth - 420) / 2).clamp(
+          Tokens.spaceXs,
+          Tokens.streamMargin,
+        );
+        // **翻卡视图**（2026-11-25）：列表 / 卡组二选一。多选态与"只看某条"
+        // 聚焦态强制回列表（那两个场景都要横向对照，不适合一屏一条）。
+        final bool deckMode =
+            ref.watch(streamViewModeProvider) == StreamViewMode.deck &&
+            !_selectMode &&
+            focusId == null &&
+            flow.shown.isNotEmpty;
+        if (deckMode) {
+          final int deckIndex = _deckIndex.clamp(0, flow.shown.length - 1);
+          return Padding(
+            padding: const EdgeInsets.only(top: Tokens.spaceXs),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                if (flow.empty)
-                  _pageColumn(
-                    _StreamEmpty(
-                      searching: _query.trim().isNotEmpty,
-                      archivedCount: flow.archived.length,
-                    ),
-                    margin,
-                  )
-                else
-                  // `builder`（不是 `children`）：条目再多也只构建视口内那几行
-                  // ——之前每次 hover / 输入都会重建全部卡片（2026-10-17 复查）。
-                  //
-                  // **真瀑布卡片墙**（2026-11-17 用户定，二次收口）：内容自适应高、
-                  // 两边各自堆叠**不等高**——行对齐方案会在矮卡旁留大片白（用户
-                  // 实报"个别留白会多"）。[MasonryGridView] 按**真实高度**把每条
-                  // 追加到较矮的列（连高度估算代码都不用写），懒构建虚拟化保留
-                  // （选它的主因；官方布局无"变高 + 懒"的网格，见依赖纪律说明）。
-                  // 列数按**可用宽**自适应——AI 栏在 <1000 会自动收起、内容反而
-                  // 变宽，按窗口宽定列会在 1000~1150（AI 开着、内容最窄）排成碎卡。
-                  //
-                  // 就地编辑（2026-11-17 同日定）：点开的卡在**自己的列里**长高，
-                  // 不跨列；时间 /「更多」进编辑脚注。全文零截断——长卡只是把
-                  // 那一列拉长，瀑布下不破版。
-                  //
-                  // 滚动视口仍整卡宽：滚动条贴窗口/卡片右缘，两侧留白也能滚
-                  // （2026-10-18 用户实报"以为不能滚"）。
-                  LayoutBuilder(
-                    builder: (BuildContext context, BoxConstraints c) =>
-                        MasonryGridView.count(
-                          crossAxisCount: _wallColumns(c.maxWidth, margin),
-                          mainAxisSpacing: Tokens.cardGridSpacing,
-                          crossAxisSpacing: Tokens.cardGridSpacing,
-                          padding: const EdgeInsets.fromLTRB(
-                            Tokens.streamMargin,
-                            0,
-                            Tokens.streamMargin,
-                            72,
-                          ),
-                          itemCount: flow.shown.length,
-                          // `double.infinity` ⇒ 松约束下撑满列宽、紧约束下不变：
-                          // 卡片必须满列宽（内容再短也不缩成一条）。
-                          itemBuilder: (BuildContext context, int i) =>
-                              SizedBox(
-                                width: double.infinity,
-                                child: _card(flow.shown[i]),
-                              ),
-                        ),
+                _pageColumn(
+                  _listHeader(flow.open.length, flow.archivedTotal),
+                  margin,
+                ),
+                const SizedBox(height: Tokens.spaceXs),
+                // 卡组自己铺满剩余高度：**整页不滚动**（用户定）。
+                Expanded(
+                  child: StreamDeckView(
+                    items: flow.shown,
+                    index: deckIndex,
+                    onIndexChanged: (int i) => setState(() => _deckIndex = i),
+                    cardBuilder: _deckCard,
+                    horizontalMargin: margin,
                   ),
-                // 批量动作已挪到顶部「全选」左边（2026-10-18 用户定）：
-                // 不再有底部浮条，选择控件与动作在同一处。
-                // 归档是浮层（2026-10-18 定稿）：点表头那枚「归档 N」弹出来，
-                // 背后这一页原样不动。
+                ),
               ],
             ),
+          );
+        }
+        return Padding(
+          // 上留白 **4**（2026-11-24 用户定：与 AI 头部同口径）——页眉行高 28 +
+          // 上下各 4 = **36** 的顶部带，行中心 y=18，与 AI 面板的标题 / 折叠钮
+          // 同一条中心线。下 0、左右 0，留白区域也要能滚（见 [_pageColumn]）。
+          padding: const EdgeInsets.only(top: Tokens.spaceXs),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // **列表头挪到输入框之上**（2026-10-18 用户定，对齐 flomo 的版式）：
+              // 条数 / 搜索 / 选择是"这一页的工具栏"，写在纸上就是页眉——先于
+              // 书写区出现，眼睛从左上角顺着读下来。空库时整行不出现。
+              if (focusId != null)
+                _pageColumn(_focusHeader(), margin)
+              else if (_selectMode)
+                _pageColumn(_selectionToolbar(flow.visibleIds), margin)
+              else if (_query.isNotEmpty ||
+                  flow.open.isNotEmpty ||
+                  flow.archived.isNotEmpty)
+                _pageColumn(
+                  _listHeader(flow.open.length, flow.archivedTotal),
+                  margin,
+                ),
+              // 页眉下沿 → 书写区的呼吸：**4**（2026-11-25 用户定）。
+              // 顶部带 = 上 4 + 行 28 + 下 4 = **36**，与 AI 面板的头部带一字不差：
+              // 右侧那条分割线正落在 36，书写区若从 44 起就会比它低 4px（用户实报
+              // "输入框顶边和 AI 分割线高度不同"）。取 4 ⇒ 两边下沿同一条线。
+              if (focusId != null ||
+                  _selectMode ||
+                  _query.isNotEmpty ||
+                  flow.open.isNotEmpty ||
+                  flow.archived.isNotEmpty)
+                const SizedBox(height: Tokens.spaceXs),
+              // 书写区**永远在**：即便正在看归档面板，这一页的主任务还是"记"。
+              _pageColumn(_CaptureBar(onSubmit: _capture), margin),
+              // 输入块下方 24：与页首 48 一起构成长短边，书写区自然浮在"纸面上"。
+              const SizedBox(height: Tokens.spaceXl),
+              Expanded(
+                child: Stack(
+                  children: <Widget>[
+                    if (flow.empty)
+                      _pageColumn(
+                        _StreamEmpty(
+                          searching: _query.trim().isNotEmpty,
+                          archivedCount: flow.archived.length,
+                        ),
+                        margin,
+                      )
+                    else
+                      // `builder`（不是 `children`）：条目再多也只构建视口内那几行
+                      // ——之前每次 hover / 输入都会重建全部卡片（2026-10-17 复查）。
+                      //
+                      // **真瀑布卡片墙**（2026-11-17 用户定，二次收口）：内容自适应高、
+                      // 两边各自堆叠**不等高**——行对齐方案会在矮卡旁留大片白（用户
+                      // 实报"个别留白会多"）。[MasonryGridView] 按**真实高度**把每条
+                      // 追加到较矮的列（连高度估算代码都不用写），懒构建虚拟化保留
+                      // （选它的主因；官方布局无"变高 + 懒"的网格，见依赖纪律说明）。
+                      // 列数按**可用宽**自适应——AI 栏在 <1000 会自动收起、内容反而
+                      // 变宽，按窗口宽定列会在 1000~1150（AI 开着、内容最窄）排成碎卡。
+                      //
+                      // 就地编辑（2026-11-17 同日定）：点开的卡在**自己的列里**长高，
+                      // 不跨列；时间 /「更多」进编辑脚注。全文零截断——长卡只是把
+                      // 那一列拉长，瀑布下不破版。
+                      //
+                      // 滚动视口仍整卡宽：滚动条贴窗口/卡片右缘，两侧留白也能滚
+                      // （2026-10-18 用户实报"以为不能滚"）。
+                      LayoutBuilder(
+                        builder: (BuildContext context, BoxConstraints c) =>
+                            MasonryGridView.count(
+                              crossAxisCount: _wallColumns(c.maxWidth, margin),
+                              mainAxisSpacing: Tokens.cardGridSpacing,
+                              crossAxisSpacing: Tokens.cardGridSpacing,
+                              padding: const EdgeInsets.fromLTRB(
+                                Tokens.streamMargin,
+                                0,
+                                Tokens.streamMargin,
+                                72,
+                              ),
+                              itemCount: flow.shown.length,
+                              // `double.infinity` ⇒ 松约束下撑满列宽、紧约束下不变：
+                              // 卡片必须满列宽（内容再短也不缩成一条）。
+                              itemBuilder: (BuildContext context, int i) =>
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: _card(flow.shown[i]),
+                                  ),
+                            ),
+                      ),
+                    // 批量动作已挪到顶部「全选」左边（2026-10-18 用户定）：
+                    // 不再有底部浮条，选择控件与动作在同一处。
+                    // 归档是浮层（2026-10-18 定稿）：点表头那枚「归档 N」弹出来，
+                    // 背后这一页原样不动。
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -411,10 +469,6 @@ class _StreamViewState extends ConsumerState<StreamView> {
     final TextStyle? muted = theme.textTheme.labelSmall?.copyWith(
       color: Bauhaus.inkMuted(theme.brightness),
     );
-    // 窄窗收窄搜索框（< 560 时 190 → 120），免得「N 条 + 搜索 + 选择」挤成一团。
-    final double searchWidth = MediaQuery.sizeOf(context).width < 560
-        ? 120
-        : 190;
     // 输入行高度 = 字号 × 行高；contentPadding 上下对称补齐到 28，
     // 让 `InputDecorator` 的内容区正好 28，`EditableText` 才会真居中。
     // 否则 `isCollapsed` + 0 padding 会把 15 高的文本行顶到上沿，
@@ -423,181 +477,225 @@ class _StreamViewState extends ConsumerState<StreamView> {
     final double searchLineHeight =
         (searchStyle?.fontSize ?? 11) * (searchStyle?.height ?? 1.4);
     final double searchVerticalPadding = (28 - searchLineHeight) / 2;
-    return SizedBox(
-      height: 28,
-      child: Row(
-        children: <Widget>[
-          // **归档入口** → 左端（2026-10-20 用户定：从右侧操作区移到最左，
-          // 与右侧的「灵感 N 条 / 选择」交换位置）。
-          if (archivedCount > 0) ...<Widget>[
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 28),
-              child: TextButton.icon(
-                onPressed: () {
-                  if (_selectMode) setState(() => _selectMode = false);
-                  showStreamLedger();
-                },
-                icon: const tabler.Archive(
-                  height: Tokens.iconXs,
-                  width: Tokens.iconXs,
-                  strokeWidth: Tokens.iconStroke,
-                ),
-                label: Text('归档 $archivedCount'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Tokens.spaceSm,
-                  ),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  // 归档入口用主题蓝，在操作区里突出重点（其余按钮保持中性）。
-                  foregroundColor: scheme.primary,
-                  textStyle: theme.textTheme.labelMedium,
-                ),
-              ),
-            ),
-            const SizedBox(width: Tokens.spaceSm),
-          ],
-          // **搜索框**：结构自己定高 28，不用 `InputDecorator` 的 border /
-          // isDense / contentPadding / prefixIcon —— 那套会让 hint 按基线
-          // 贴底，怎么调都不稳（2026-10-20 实报）。这里：
-          //   外框 Container 画 1px 边线（焦点转蓝）
-          //   内部 Row：放大镜 + 28 高 Stack（占位符 / 无装饰 TextField 都居中）
-          SizedBox(
-            width: searchWidth,
-            height: 28,
-            child: ListenableBuilder(
-              listenable: _searchFocus,
-              builder: (BuildContext context, Widget? _) {
-                final bool focused = _searchFocus.hasFocus;
-                return Container(
-                  height: 28,
-                  padding: const EdgeInsets.only(left: 12, right: 4),
-                  foregroundDecoration: BoxDecoration(
-                    border: Border.all(
-                      color: focused ? scheme.primary : scheme.outlineVariant,
+    // **按实际可用宽排**（2026-11-25）：页两边留白到 90 后，窄窗（列表列 + AI
+    // 三栏挤压）的页眉只有 200 出头，固定 190 的搜索框必然溢出。
+    // 优先保「选择」+ 间距（80），其余给搜索框；不够就先砍计数、再砍归档入口。
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double w = constraints.maxWidth;
+        final bool showCount = w >= 330;
+        final bool showArchive = archivedCount > 0 && w >= 410;
+        final double searchWidth = (w - 112 - (showArchive ? 96 : 0)).clamp(
+          64.0,
+          190.0,
+        );
+        return SizedBox(
+          height: 28,
+          child: Row(
+            children: <Widget>[
+              // **归档入口** → 左端（2026-10-20 用户定：从右侧操作区移到最左，
+              // 与右侧的「灵感 N 条 / 选择」交换位置）。
+              if (showArchive) ...<Widget>[
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 28),
+                  child: TextButton.icon(
+                    onPressed: () {
+                      if (_selectMode) setState(() => _selectMode = false);
+                      showStreamLedger();
+                    },
+                    icon: const tabler.Archive(
+                      height: Tokens.iconXs,
+                      width: Tokens.iconXs,
+                      strokeWidth: Tokens.iconStroke,
                     ),
-                    borderRadius: BorderRadius.circular(Tokens.radiusSm),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      const tabler.Search(
-                        height: Tokens.iconXs,
-                        width: Tokens.iconXs,
+                    label: Text('归档 $archivedCount'),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.spaceSm,
                       ),
-                      const SizedBox(width: Tokens.spaceSm),
-                      Expanded(
-                        child: SizedBox(
-                          height: 28,
-                          child: Stack(
-                            alignment: Alignment.centerLeft,
-                            children: <Widget>[
-                              if (_query.isEmpty)
-                                ExcludeSemantics(
-                                  child: IgnorePointer(
-                                    child: Text(
-                                      '搜索',
-                                      style: searchStyle?.copyWith(
-                                        color: Bauhaus.inkMuted(
-                                          theme.brightness,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      // 归档入口用主题蓝，在操作区里突出重点（其余按钮保持中性）。
+                      foregroundColor: scheme.primary,
+                      textStyle: theme.textTheme.labelMedium,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: Tokens.spaceSm),
+              ],
+              // **搜索框**：结构自己定高 28，不用 `InputDecorator` 的 border /
+              // isDense / contentPadding / prefixIcon —— 那套会让 hint 按基线
+              // 贴底，怎么调都不稳（2026-10-20 实报）。这里：
+              //   外框 Container 画 1px 边线（焦点转蓝）
+              //   内部 Row：放大镜 + 28 高 Stack（占位符 / 无装饰 TextField 都居中）
+              SizedBox(
+                width: searchWidth,
+                height: 28,
+                child: ListenableBuilder(
+                  listenable: _searchFocus,
+                  builder: (BuildContext context, Widget? _) {
+                    final bool focused = _searchFocus.hasFocus;
+                    return Container(
+                      height: 28,
+                      padding: const EdgeInsets.only(left: 12, right: 4),
+                      foregroundDecoration: BoxDecoration(
+                        border: Border.all(
+                          color: focused
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                        ),
+                        borderRadius: BorderRadius.circular(Tokens.radiusSm),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          const tabler.Search(
+                            height: Tokens.iconXs,
+                            width: Tokens.iconXs,
+                          ),
+                          const SizedBox(width: Tokens.spaceSm),
+                          Expanded(
+                            child: SizedBox(
+                              height: 28,
+                              child: Stack(
+                                alignment: Alignment.centerLeft,
+                                children: <Widget>[
+                                  if (_query.isEmpty)
+                                    ExcludeSemantics(
+                                      child: IgnorePointer(
+                                        child: Text(
+                                          '搜索',
+                                          style: searchStyle?.copyWith(
+                                            color: Bauhaus.inkMuted(
+                                              theme.brightness,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ),
-                              Positioned.fill(
-                                child: Semantics(
-                                  label: '搜索',
-                                  child: TextField(
-                                    controller: _search,
-                                    focusNode: _searchFocus,
-                                    style: searchStyle,
-                                    cursorColor: scheme.primary,
-                                    textAlignVertical: TextAlignVertical.center,
-                                    // ⚠️ 不能只用 `InputDecoration.collapsed`：
-                                    // 它只把 `border` 设成 none，`enabledBorder` /
-                                    // `focusedBorder` 仍是 null，会被主题的
-                                    // `inputDecorationTheme` 兜底成 OutlineInputBorder
-                                    // ⇒ 外面一层 Container 边 + 里面一层输入框边，
-                                    // 看起来像"两个搜索框"（2026-10-20 实报）。
-                                    decoration: InputDecoration(
-                                      contentPadding: EdgeInsets.symmetric(
-                                        vertical: searchVerticalPadding,
+                                  Positioned.fill(
+                                    child: Semantics(
+                                      label: '搜索',
+                                      child: TextField(
+                                        controller: _search,
+                                        focusNode: _searchFocus,
+                                        style: searchStyle,
+                                        cursorColor: scheme.primary,
+                                        textAlignVertical:
+                                            TextAlignVertical.center,
+                                        // ⚠️ 不能只用 `InputDecoration.collapsed`：
+                                        // 它只把 `border` 设成 none，`enabledBorder` /
+                                        // `focusedBorder` 仍是 null，会被主题的
+                                        // `inputDecorationTheme` 兜底成 OutlineInputBorder
+                                        // ⇒ 外面一层 Container 边 + 里面一层输入框边，
+                                        // 看起来像"两个搜索框"（2026-10-20 实报）。
+                                        decoration: InputDecoration(
+                                          contentPadding: EdgeInsets.symmetric(
+                                            vertical: searchVerticalPadding,
+                                          ),
+                                          hintText: '',
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          disabledBorder: InputBorder.none,
+                                          errorBorder: InputBorder.none,
+                                          focusedErrorBorder: InputBorder.none,
+                                        ),
+                                        onChanged: (String v) =>
+                                            setState(() => _query = v),
+                                        onSubmitted: (String _) =>
+                                            _searchFocus.unfocus(),
                                       ),
-                                      hintText: '',
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                      disabledBorder: InputBorder.none,
-                                      errorBorder: InputBorder.none,
-                                      focusedErrorBorder: InputBorder.none,
                                     ),
-                                    onChanged: (String v) =>
-                                        setState(() => _query = v),
-                                    onSubmitted: (String _) =>
-                                        _searchFocus.unfocus(),
                                   ),
-                                ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
-                        ),
+                          if (_query.isNotEmpty)
+                            IconButton(
+                              tooltip: '清空搜索',
+                              iconSize: Tokens.iconXs,
+                              onPressed: _clearSearch,
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(28, 28),
+                                padding: EdgeInsets.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const tabler.X(),
+                            ),
+                        ],
                       ),
-                      if (_query.isNotEmpty)
-                        IconButton(
-                          tooltip: '清空搜索',
-                          iconSize: Tokens.iconXs,
-                          onPressed: _clearSearch,
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(28, 28),
-                            padding: EdgeInsets.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          icon: const tabler.X(),
-                        ),
-                    ],
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: Tokens.spaceSm),
+              // **灵感 N 条 + 选择** → 紧贴搜索框右边（2026-11-24 用户定：从最右
+              // 挪到搜索框旁）。右缘要留给内容卡右角的 AI 折叠钮，靠右排会撞。
+              // 不再用 Expanded：整行左对齐，剩余空间留白。
+              // 极窄（< 300）时先砍计数，把宽度让给搜索框（2026-11-25）。
+              if (showCount) ...<Widget>[
+                Flexible(
+                  child: Text(
+                    '灵感 $openCount 条',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: muted,
                   ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(width: Tokens.spaceSm),
-          // **灵感 N 条 + 选择** → 紧贴搜索框右边（2026-11-24 用户定：从最右
-          // 挪到搜索框旁）。右缘要留给内容卡右角的 AI 折叠钮，靠右排会撞。
-          // 不再用 Expanded：整行左对齐，剩余空间留白。
-          Flexible(
-            child: Text(
-              '灵感 $openCount 条',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: muted,
-            ),
-          ),
-          const SizedBox(width: Tokens.spaceSm),
-          // `minimumSize` 会被 compact 密度再压成 20 高（触达尺寸会红）⇒ 用
-          // ConstrainedBox 把**按钮本身**撑到 28，语义矩形同步变大。
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 28),
-            child: TextButton.icon(
-              onPressed: _toggleSelectMode,
-              // 图标 + 文字：单放图标认不出（15px 的虚线方块），单放文字又
-              // 缺少"这是多选"的识别点 ⇒ 两者一起，图标 14 框（视觉 ≈10.5）。
-              icon: const tabler.Checkbox(
-                height: Tokens.iconXs,
-                width: Tokens.iconXs,
-                strokeWidth: Tokens.iconStroke,
+                ),
+                const SizedBox(width: Tokens.spaceSm),
+              ],
+              // `minimumSize` 会被 compact 密度再压成 20 高（触达尺寸会红）⇒ 用
+              // ConstrainedBox 把**按钮本身**撑到 28，语义矩形同步变大。
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 28),
+                child: TextButton.icon(
+                  onPressed: _toggleSelectMode,
+                  // 图标 + 文字：单放图标认不出（15px 的虚线方块），单放文字又
+                  // 缺少"这是多选"的识别点 ⇒ 两者一起，图标 14 框（视觉 ≈10.5）。
+                  icon: const tabler.Checkbox(
+                    height: Tokens.iconXs,
+                    width: Tokens.iconXs,
+                    strokeWidth: Tokens.iconStroke,
+                  ),
+                  label: const Text('选择'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Tokens.spaceSm,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    foregroundColor: scheme.onSurfaceVariant,
+                    textStyle: theme.textTheme.labelMedium,
+                  ),
+                ),
               ),
-              label: const Text('选择'),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.spaceSm),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                foregroundColor: scheme.onSurfaceVariant,
-                textStyle: theme.textTheme.labelMedium,
+              const SizedBox(width: Tokens.spaceXs),
+              // **视图切换**（2026-11-25）：列表 ⇄ 翻卡。图标显示的是"切过去
+              // 会变成什么"，tooltip 说清目标，避免歧义。
+              AppIconButton(
+                icon: ref.watch(streamViewModeProvider) == StreamViewMode.deck
+                    ? const tabler.LayoutList(
+                        height: Tokens.iconSm,
+                        width: Tokens.iconSm,
+                        strokeWidth: Tokens.iconStroke,
+                      )
+                    : const tabler.LayoutGrid(
+                        height: Tokens.iconSm,
+                        width: Tokens.iconSm,
+                        strokeWidth: Tokens.iconStroke,
+                      ),
+                tooltip:
+                    ref.watch(streamViewModeProvider) == StreamViewMode.deck
+                    ? '切换到列表视图'
+                    : '切换到翻卡视图',
+                onPressed: () =>
+                    ref.read(streamViewModeProvider.notifier).toggle(),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -749,6 +847,22 @@ class _StreamViewState extends ConsumerState<StreamView> {
     selectMode: _selectMode,
     selected: _selected.contains(item.id),
     onToggleSelect: () => _toggleSelected(item.id),
+  );
+
+  /// **翻卡视图**的中央卡（2026-11-25）：与列表卡同一套交互，但——
+  /// 卡内四周大留白（[Tokens.spaceXl]）、正文**居中**、高度随内容且封顶
+  /// [maxHeight]（超长在卡内滚动）。
+  Widget _deckCard(StreamItem item, double maxHeight) => _StreamCard(
+    key: ValueKey<String>('deck-${item.id}'),
+    item: item,
+    archived: item.archived,
+    expanded: false,
+    onExpandChanged: (_) {},
+    selectMode: false,
+    selected: false,
+    padding: const EdgeInsets.all(Tokens.spaceXl),
+    textAlign: TextAlign.center,
+    maxHeight: maxHeight,
   );
 }
 
@@ -1318,7 +1432,21 @@ class _StreamCard extends ConsumerStatefulWidget {
     required this.expanded,
     required this.onExpandChanged,
     this.onToggleSelect,
+    this.padding,
+    this.textAlign,
+    this.maxHeight,
   });
+
+  /// 卡内留白覆盖（翻卡视图用更大的一档：四周 [Tokens.spaceXl]）。
+  /// `null` ⇒ 沿用瀑布墙的 [Tokens.spaceSm]。
+  final EdgeInsets? padding;
+
+  /// 正文对齐（翻卡视图居中）。`null` ⇒ 默认左对齐。
+  final TextAlign? textAlign;
+
+  /// 卡高上限（翻卡视图传"可用高 − 上下留白"）：超过就在**卡内**滚动。
+  /// `null` ⇒ 不限高（瀑布墙模式，卡随内容长高）。
+  final double? maxHeight;
 
   // （等高 `tileHeight` 2026-11-17 撤：用户定"两边各自自适应高度，不要等高"
   //   ——行对齐在矮卡旁留白太多；真瀑布下高度全由内容决定。）
@@ -1592,12 +1720,14 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
               // 等高卡撤了（行对齐会在矮卡旁留白）；长卡只把这一列拉长。
               // 裁圆角：让内容贴合卡片圆角（不露直角）。
               clipBehavior: Clip.antiAlias,
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.spaceSm,
-                Tokens.spaceSm,
-                Tokens.spaceSm,
-                Tokens.spaceSm,
-              ),
+              padding:
+                  widget.padding ??
+                  const EdgeInsets.fromLTRB(
+                    Tokens.spaceSm,
+                    Tokens.spaceSm,
+                    Tokens.spaceSm,
+                    Tokens.spaceSm,
+                  ),
               decoration: BoxDecoration(
                 color: bg,
                 borderRadius: BorderRadius.circular(Tokens.radiusMd),
@@ -1605,129 +1735,150 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
               // 归档行只读、只在聚焦视图出现；普通卡全文上墙——高度都随
               // 内容（真瀑布，2026-11-17 用户定）。左侧便签色带由
               // [_stripeAround] 包在内容外（Positioned，不参与卡高）。
-              child: Stack(
-                children: <Widget>[
-                  _stripeAround(
-                    child: Semantics(
-                      button: !widget.archived,
-                      selected: widget.selectMode ? marked : null,
-                      label: widget.item.text,
-                      child: widget.archived
-                          ? Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                ExcludeSemantics(
-                                  child: Text(
-                                    widget.item.text.trim().isNotEmpty
-                                        ? widget.item.text
-                                        : '（空）',
-                                    maxLines: 8,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: Bauhaus.inkMuted(brightness),
-                                      height: 1.6,
+              //
+              // 翻卡视图传了 [maxHeight] ⇒ 正文包一层滚动（卡片外框仍铺满，
+              // 只有文字区滚），这正是"卡内滚动"的落点。
+              child: _boundedBody(
+                Stack(
+                  children: <Widget>[
+                    _stripeAround(
+                      child: Semantics(
+                        button: !widget.archived,
+                        selected: widget.selectMode ? marked : null,
+                        label: widget.item.text,
+                        child: widget.archived
+                            ? Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  ExcludeSemantics(
+                                    child: Text(
+                                      widget.item.text.trim().isNotEmpty
+                                          ? widget.item.text
+                                          : '（空）',
+                                      maxLines: 8,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: widget.textAlign,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: Bauhaus.inkMuted(brightness),
+                                            height: 1.6,
+                                          ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: Tokens.spaceSm),
-                                // 归档行的细脚注。**不设删除**（2026-11-17 用户定：
-                                // 归档 = 已转为笔记/画布，内容有落地，这里是历史记录）。
-                                ExcludeSemantics(
-                                  child: Text(
-                                    '归档于 ${_dateClock(widget.item.archivedAt ?? widget.item.createdAt)}',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: Bauhaus.inkMuted(brightness),
+                                  const SizedBox(height: Tokens.spaceSm),
+                                  // 归档行的细脚注。**不设删除**（2026-11-17 用户定：
+                                  // 归档 = 已转为笔记/画布，内容有落地，这里是历史记录）。
+                                  ExcludeSemantics(
+                                    child: Text(
+                                      '归档于 ${_dateClock(widget.item.archivedAt ?? widget.item.createdAt)}',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: Bauhaus.inkMuted(brightness),
+                                          ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            )
-                          : Stack(
-                              children: <Widget>[
-                                // 正文 **全文零截断**（2026-11-17 用户定"看全部"）——
-                                // 一眼概览的原始目标就是不截断。它是 Stack 里唯一
-                                // 非定位子节点 ⇒ 卡高由内容决定。正文由外层
-                                // [Semantics.label] 朗读（整卡一起念），这里排除，免得
-                                // "标签 + 正文"念两遍。
-                                ExcludeSemantics(
-                                  child: Text(
-                                    // 空卡（flomo 式，清空后保留）：淡灰占位，保证
-                                    // 仍可见、可点、能重新编辑，而不是一行纯空白。
-                                    widget.item.text.trim().isNotEmpty
-                                        ? widget.item.text
-                                        : '（空）',
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: widget.item.text.trim().isEmpty
-                                          ? Bauhaus.inkMuted(brightness)
-                                          : Bauhaus.ink(brightness),
-                                      height: 1.6,
+                                ],
+                              )
+                            : Stack(
+                                children: <Widget>[
+                                  // 正文 **全文零截断**（2026-11-17 用户定"看全部"）——
+                                  // 一眼概览的原始目标就是不截断。它是 Stack 里唯一
+                                  // 非定位子节点 ⇒ 卡高由内容决定。正文由外层
+                                  // [Semantics.label] 朗读（整卡一起念），这里排除，免得
+                                  // "标签 + 正文"念两遍。
+                                  ExcludeSemantics(
+                                    child: Text(
+                                      // 空卡（flomo 式，清空后保留）：淡灰占位，保证
+                                      // 仍可见、可点、能重新编辑，而不是一行纯空白。
+                                      widget.item.text.trim().isNotEmpty
+                                          ? widget.item.text
+                                          : '（空）',
+                                      textAlign: widget.textAlign,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color:
+                                                widget.item.text.trim().isEmpty
+                                                ? Bauhaus.inkMuted(brightness)
+                                                : Bauhaus.ink(brightness),
+                                            height: 1.6,
+                                          ),
                                     ),
                                   ),
-                                ),
-                                // 附件计数角标（右上角常显）：「这条有图/视频」是
-                                // **内容信号**不是元数据——长文里附件往往是这条的重点
-                                // （2026-11-17 用户定脚注撤、角标留；视频 Tier 0 起
-                                // 图/视频分开计数）。
-                                if (attachments.isNotEmpty)
-                                  Positioned(
-                                    top: 0,
-                                    right: 0,
-                                    child: ExcludeSemantics(
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          if (imageCount > 0)
-                                            _countChip(
-                                              theme,
-                                              brightness,
-                                              '$imageCount 图',
-                                            ),
-                                          if (videoCount > 0) ...<Widget>[
+                                  // 附件计数角标（右上角常显）：「这条有图/视频」是
+                                  // **内容信号**不是元数据——长文里附件往往是这条的重点
+                                  // （2026-11-17 用户定脚注撤、角标留；视频 Tier 0 起
+                                  // 图/视频分开计数）。
+                                  if (attachments.isNotEmpty)
+                                    Positioned(
+                                      top: 0,
+                                      right: 0,
+                                      child: ExcludeSemantics(
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
                                             if (imageCount > 0)
-                                              const SizedBox(
-                                                width: Tokens.spaceXxs,
+                                              _countChip(
+                                                theme,
+                                                brightness,
+                                                '$imageCount 图',
                                               ),
-                                            _countChip(
-                                              theme,
-                                              brightness,
-                                              '$videoCount 视频',
-                                            ),
+                                            if (videoCount > 0) ...<Widget>[
+                                              if (imageCount > 0)
+                                                const SizedBox(
+                                                  width: Tokens.spaceXxs,
+                                                ),
+                                              _countChip(
+                                                theme,
+                                                brightness,
+                                                '$videoCount 视频',
+                                              ),
+                                            ],
                                           ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                // 多选勾选框：覆盖在左上角（多选模式才出现）——
-                                // 脚注撤掉后勾选指示挪这儿，合并入口仍靠它。
-                                if (widget.selectMode)
-                                  Positioned(
-                                    top: 0,
-                                    left: 0,
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: bg,
-                                        borderRadius: BorderRadius.circular(
-                                          Tokens.radiusXxs,
                                         ),
                                       ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(2),
-                                        child: _SelectBox(selected: marked),
+                                    ),
+                                  // 多选勾选框：覆盖在左上角（多选模式才出现）——
+                                  // 脚注撤掉后勾选指示挪这儿，合并入口仍靠它。
+                                  if (widget.selectMode)
+                                    Positioned(
+                                      top: 0,
+                                      left: 0,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: bg,
+                                          borderRadius: BorderRadius.circular(
+                                            Tokens.radiusXxs,
+                                          ),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(2),
+                                          child: _SelectBox(selected: marked),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                              ],
-                            ),
+                                ],
+                              ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  /// 卡内容包一层**按需滚动**（只有翻卡视图传了 [maxHeight] 才有）。
+  ///
+  /// 不滚动时原样返回 ⇒ 瀑布墙的"卡随内容长高"完全不变；翻卡视图里父级有
+  /// 高度上限，`SingleChildScrollView` 会把高度收到 min(内容, 上限)，
+  /// 超出部分在**卡片内部**滚动（外框、底色、圆角都不动）。
+  Widget _boundedBody(Widget body) {
+    if (widget.maxHeight == null) return body;
+    return SingleChildScrollView(child: body);
   }
 
   /// 左侧便签色带包裹：4px 实带（hover 加宽到 6）贴卡片左缘当"色标"。

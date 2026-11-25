@@ -8,6 +8,7 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sinan/src/app/providers.dart';
+import 'package:sinan/src/app/stream_deck_view.dart';
 import 'package:sinan/src/app/stream_view.dart';
 import 'package:sinan/src/media/attachment_file_chip.dart';
 import 'package:sinan/src/data/database.dart';
@@ -15,6 +16,7 @@ import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/data/settings_store.dart';
 import 'package:sinan/src/data/stream_store.dart';
 import 'package:sinan/src/domain/note.dart';
+import 'package:sinan/src/theme/app_icon_button.dart';
 import 'package:sinan/src/theme/app_theme.dart';
 import 'package:sinan/src/theme/tokens.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
@@ -783,5 +785,127 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('转为新笔记'), findsOneWidget, reason: '多选模式右键照常弹');
+  });
+
+  // ─────────────────────── 翻卡视图（2026-11-25） ───────────────────────
+
+  /// 读某枚箭头钮的可用态（[AppIconButton] 的 `onPressed == null` 即禁用）。
+  VoidCallback? arrowOnPressed(WidgetTester tester, String tooltip) {
+    final Finder b = find
+        .ancestor(
+          of: find.byTooltip(tooltip),
+          matching: find.byType(AppIconButton),
+        )
+        .first;
+    return tester.widget<AppIconButton>(b).onPressed;
+  }
+
+  testWidgets('翻卡视图：切过去只剩中央卡 + 两侧箭头，到头各自置灰', (
+    WidgetTester tester,
+  ) async {
+    final DateTime now = DateTime.now();
+    seed('a', '第一条', now);
+    seed('b', '第二条', now.subtract(const Duration(minutes: 1)));
+    seed('c', '第三条', now.subtract(const Duration(minutes: 2)));
+    await pumpView(tester);
+
+    // 列表态：瀑布墙在，卡组不在。
+    expect(find.byType(MasonryGridView), findsOneWidget);
+    expect(find.byType(StreamDeckView), findsNothing);
+
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    expect(container.read(streamViewModeProvider), StreamViewMode.deck);
+    expect(find.byType(StreamDeckView), findsOneWidget);
+    expect(find.byType(MasonryGridView), findsNothing, reason: '卡组态不渲染墙');
+
+    // 起点（最新）：中央是第一条；左箭头到头置灰、右箭头可用。
+    expect(find.text('第一条'), findsOneWidget, reason: '只有中央卡渲染文字');
+    expect(arrowOnPressed(tester, '上一条（←）'), isNull, reason: '最新一条左侧无卡');
+    expect(arrowOnPressed(tester, '下一条（→）'), isNotNull);
+
+    // 点右箭头 → 第二条；两侧都有卡了。
+    await tester.tap(find.byTooltip('下一条（→）'));
+    await tester.pumpAndSettle();
+    expect(find.text('第二条'), findsOneWidget);
+    expect(find.text('第一条'), findsNothing, reason: '旧中央卡已换下');
+    expect(arrowOnPressed(tester, '上一条（←）'), isNotNull);
+    expect(arrowOnPressed(tester, '下一条（→）'), isNotNull);
+
+    // 再翻到最旧：右箭头到头置灰。
+    await tester.tap(find.byTooltip('下一条（→）'));
+    await tester.pumpAndSettle();
+    expect(find.text('第三条'), findsOneWidget);
+    expect(arrowOnPressed(tester, '下一条（→）'), isNull, reason: '最旧一条右侧无卡');
+
+    // 切回列表：墙回来，模式落库。
+    await tester.tap(find.byTooltip('切换到列表视图'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MasonryGridView), findsOneWidget);
+    expect(container.read(streamViewModeProvider), StreamViewMode.list);
+  });
+
+  testWidgets('翻卡视图：←/→ 键盘翻页（Alt+方向键留给页面历史）', (
+    WidgetTester tester,
+  ) async {
+    final DateTime now = DateTime.now();
+    seed('a', '甲', now);
+    seed('b', '乙', now.subtract(const Duration(minutes: 1)));
+    await pumpView(tester);
+
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+    expect(find.text('甲'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.text('乙'), findsOneWidget, reason: '→ 往更旧翻');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('甲'), findsOneWidget, reason: '← 往更新翻');
+
+    // 到头再按不动作、不抛异常。
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('甲'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('翻卡视图：卡高随内容、上下留白、水平居中（不铺满整屏）', (
+    WidgetTester tester,
+  ) async {
+    seed('a', '短句', DateTime.now());
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    final Rect card = tester.getRect(find.byKey(const Key('streamDeckCard')));
+    final Rect deck = tester.getRect(find.byType(StreamDeckView));
+
+    // 上下留白至少一档（页脚 24）——不再贴满可用高。
+    expect(
+      card.top - deck.top,
+      greaterThanOrEqualTo(Tokens.spaceXl - 1),
+      reason: '卡片上方要留白',
+    );
+    expect(
+      deck.bottom - card.bottom,
+      greaterThanOrEqualTo(Tokens.spaceXl - 1),
+      reason: '卡片下方要留白',
+    );
+    expect(
+      card.height,
+      lessThan(deck.height - Tokens.spaceXl * 2 + 1),
+      reason: '短文本时卡高应随内容收窄，而不是铺满',
+    );
+
+    // 水平居中（左右留白相等）。
+    expect(
+      (card.left - deck.left) - (deck.right - card.right),
+      closeTo(0, 1),
+      reason: '卡片水平居中',
+    );
   });
 }

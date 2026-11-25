@@ -36,14 +36,14 @@ class Tokens {
   /// 宽屏内容边距（留白更舒展一档）。48。
   static const double gridMarginWide = 48;
 
-  /// **灵感页**两侧留白（2026-11-24 用户定）：**恒 50**——宽窄窗口不分档、
-  /// AI 面板开合也不变（24 → 48 的分档跳变读起来"别扭"）。
+  /// **灵感页**两侧留白（2026-11-24 定 50；**2026-11-25 用户定 90**）：
+  /// 恒 90——宽窄窗口不分档、AI 面板开合也不变（分档跳变读起来"别扭"）。
   ///
   /// 为什么不并进 [gridMarginWide]：那一档是"通用宽屏边距"的语义，会随其他
   /// 页面一起被调；灵感页的留白是**它自己的版心**（卡片墙是全宽版式，
   /// 见 `stream_view.dart` 的 `_pageColumn` 注释），单独一颗 token 才不会
   /// 被无关改动带偏。
-  static const double streamMargin = 50;
+  static const double streamMargin = 90;
 
   /// 内容区结构列数。列宽**运行时**按容器宽与 [gridGutter] 分摊，token 只定列数。
   static const int gridColumns = 12;

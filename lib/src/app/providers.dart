@@ -166,6 +166,45 @@ final aiPanelOpenProvider = NotifierProvider<AiPanelNotifier, bool>(
   AiPanelNotifier.new,
 );
 
+/// **灵感页视图模式**（2026-11-25 用户定）：列表（瀑布墙）/ 翻卡（平行深度卡组）。
+///
+/// 纯浏览偏好：**不涉及任何条目状态**（不标已看、不归档）。落 `settings` 表，
+/// 重启后保持；与 [streamProvider] 的筛选结果正交——两种视图共享同一份
+/// `flow.shown` 与同一个当前索引（切回去还是那一条）。
+enum StreamViewMode {
+  list,
+  deck;
+
+  static StreamViewMode parse(String? raw) => raw == StreamViewMode.deck.name
+      ? StreamViewMode.deck
+      : StreamViewMode.list;
+}
+
+class StreamViewModeNotifier extends Notifier<StreamViewMode> {
+  static const String _key = 'stream_view_mode';
+
+  SettingsStore get _store => ref.read(settingsStoreProvider);
+
+  @override
+  StreamViewMode build() => StreamViewMode.parse(_store.get(_key));
+
+  void set(StreamViewMode mode) {
+    if (state == mode) return;
+    state = mode;
+    _store.set(_key, mode.name);
+  }
+
+  /// 列表 ⇄ 卡组。
+  void toggle() => set(
+    state == StreamViewMode.deck ? StreamViewMode.list : StreamViewMode.deck,
+  );
+}
+
+final streamViewModeProvider =
+    NotifierProvider<StreamViewModeNotifier, StreamViewMode>(
+      StreamViewModeNotifier.new,
+    );
+
 /// 卡内**列表列**的折叠态（手动档：标题栏最左折叠钮 / Ctrl+B 切它）。
 ///
 /// 窄窗（< [Tokens.noteListBreakpoint]）另有**自动折**（见 [HomeScreen]）——最终显隐

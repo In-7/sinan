@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
+import 'package:flutter/gestures.dart' show kBackMouseButton, kForwardMouseButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -49,6 +50,20 @@ import '../domain/settings.dart';
 ///
 /// 移动端：标准 [AppBar] + 列表 / 编辑器二选一（由 [selectedNoteIdProvider]
 /// 决定）。
+
+/// 鼠标侧键 → 导航命令 id（2026-11-24）。**纯函数**，可单测。
+///
+/// Windows 的 XButton1 / XButton2（浏览器"后退/前进"键）在 Flutter 里表现为
+/// [kBackMouseButton] / [kForwardMouseButton] 位。浏览器、Finder、VS Code 都
+/// 把这个入口当作历史导航的标配；它不占任何 UI，是重度用户最顺手的路径。
+///
+/// 返回 `null` ⇒ 不是侧键，调用方不做任何事（**不要** return 一个空串，
+/// 命令层收到未知 id 会记一条"未知命令"日志）。
+String? navCommandForMouseButtons(int buttons) {
+  if (buttons & kBackMouseButton != 0) return 'nav.back';
+  if (buttons & kForwardMouseButton != 0) return 'nav.forward';
+  return null;
+}
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -251,109 +266,120 @@ class HomeScreen extends ConsumerWidget {
         ),
       };
 
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            // 标题栏不放导航（2026-10-12 用户定：四枚目的地 + 新建胶囊在最左
-            // [AppIconRail] 图标轨）；**上一步 / 下一步 在条内左簇**
-            // （`leading`，内容卡左缘 + 12px 呼吸；2026-10-19 定）。
-            // 问笔记（AI）是条内 `trailing` 钮（紧贴最小化左，2026-10-16 搬入）；
-            // 条内只剩：拖拽区 + 最右 `trailing`（问笔记，紧贴最小化左，与窗控成组）
-            // + 窗控按钮。
-            // 拖拽带正中不放搜索入口（Ctrl+K 统一口径）。
-            WindowStrip(
-              // 最左缘不放任何钮：列表列折叠钮 2026-10-21 搬进**内容卡左上角**
-              //（悬浮件，折叠/展开位置不变），顶条只剩历史簇与右簇。
-              leading: _historyNavButtons(context, ref),
-              // 内容卡左缘 + 12px 呼吸（见上方 [historyInset]）；位置稳定，
-              // 不随列表折叠 / 视图切换移动。
-              leadingInset: historyInset,
-              // 右簇**空**（2026-11-24 用户定）：问笔记开合已由内容卡右上角的
-              // [AiCollapseButton] 接管（与左侧折叠钮对称、固定槽）。设置
-              // 2026-11-01 搬去最左 [AppIconRail] 底部（与回收站同组）。
-              trailing: const <Widget>[],
-            ),
-            // 工作区：浮面卡**右 / 下各 4px 环缝**（顶与左 0——2026-10-15 用户定），
-            // 四角 8px 圆角；AI 打开时主卡 + 4 缝 + AI 卡（右 dock、推开内容）。
-            // 左 dock 面板 2026-10-12 取消，主卡占满全宽。
-            // 问笔记（AI）开合入口 2026-10-16 从工作区右角搬进顶条 `trailing`
-            // （紧贴最小化左）；工作区不再浮角钮。开合仍走 [aiPanelOpenProvider]
-            // 单布尔：宽窗常驻右轨，窄窗按钮置灰 + 开关复位（2026-11-14）。
-            Expanded(
-              // 左：扁平导航（无面板，贴窗口底）；右：内容浮面卡（4px 环缝内）。
-              //
-              // ⚠️ 焦点顺序必须按**控件树**走：默认的 ReadingOrder 策略按**几何位置**
-              // 排序 ⇒ 侧栏与内容区会**交错**（实测：灵感→全部→日历→卡片乙→收藏→
-              // 卡片甲），读屏/键盘用户会在导航和内容间乱跳。改成 WidgetOrder 后是
-              // 侧栏（新建→笔记→画布→四视图）→ 内容区。
-              child: FocusTraversalGroup(
-                // **显式编号**取代 widget 树序（2026-10-21，P0）：
-                // 树序一旦被重排（加一层包装、挪一个分支）Tab 顺序会悄悄变，而
-                // 这里的顺序是"先导航、再列表、最后详情"的**产品决定**，不该由
-                // 实现细节决定。未编号的节点（编辑器内部块、日历等）由策略的
-                // secondary（默认 ReadingOrder，按几何）兜底。
-                policy: OrderedTraversalPolicy(),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    // 60 图标轨：常驻脊梁，平铺窗口底，不折叠。**第 1 段**。
-                    const FocusTraversalOrder(
-                      order: NumericFocusOrder(10),
-                      child: AppIconRail(),
-                    ),
-                    Expanded(
-                      // 环缝已**全部取消**（2026-10-20 用户定）：顶 0 / 左 0 之后，
-                      // 右 / 下边距也去掉 ⇒ 卡片右缘贴窗右、下缘贴窗底；贴窗的那
-                      // 三只角随之改直角，只有左上角留圆角（见 [_kPanelRadius]）。
-                      child: Stack(
-                        children: <Widget>[
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Expanded(child: _FloatingPanel(child: cardChild)),
-                              // AI 右栏：**最后一段**（导航 → 列表 → 详情 → AI）。
-                              FocusTraversalOrder(
-                                order: const NumericFocusOrder(40),
-                                child: _AiRailSlot(open: aiInline),
+      return Listener(
+        // **鼠标侧键** → 上一步 / 下一步（2026-11-24）：浏览器 / Finder / VS Code
+        // 同款，重度用户的肌肉记忆，且零 UI 占用。走**命令层**——与 Alt+←/→、
+        // 标题栏两枚钮完全同一条路（命令是权威面）。
+        onPointerDown: (PointerDownEvent event) {
+          final String? id = navCommandForMouseButtons(event.buttons);
+          if (id != null) unawaited(runCommandById(ref, id));
+        },
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // 标题栏不放导航（2026-10-12 用户定：四枚目的地 + 新建胶囊在最左
+              // [AppIconRail] 图标轨）；**上一步 / 下一步 在条内左簇**
+              // （`leading`，内容卡左缘 + 12px 呼吸；2026-10-19 定）。
+              // 问笔记（AI）是条内 `trailing` 钮（紧贴最小化左，2026-10-16 搬入）；
+              // 条内只剩：拖拽区 + 最右 `trailing`（问笔记，紧贴最小化左，与窗控成组）
+              // + 窗控按钮。
+              // 拖拽带正中不放搜索入口（Ctrl+K 统一口径）。
+              WindowStrip(
+                // 最左缘不放任何钮：列表列折叠钮 2026-10-21 搬进**内容卡左上角**
+                //（悬浮件，折叠/展开位置不变），顶条只剩历史簇与右簇。
+                leading: _historyNavButtons(context, ref),
+                // 内容卡左缘 + 12px 呼吸（见上方 [historyInset]）；位置稳定，
+                // 不随列表折叠 / 视图切换移动。
+                leadingInset: historyInset,
+                // 右簇**空**（2026-11-24 用户定）：问笔记开合已由内容卡右上角的
+                // [AiCollapseButton] 接管（与左侧折叠钮对称、固定槽）。设置
+                // 2026-11-01 搬去最左 [AppIconRail] 底部（与回收站同组）。
+                trailing: const <Widget>[],
+              ),
+              // 工作区：浮面卡**右 / 下各 4px 环缝**（顶与左 0——2026-10-15 用户定），
+              // 四角 8px 圆角；AI 打开时主卡 + 4 缝 + AI 卡（右 dock、推开内容）。
+              // 左 dock 面板 2026-10-12 取消，主卡占满全宽。
+              // 问笔记（AI）开合入口 2026-10-16 从工作区右角搬进顶条 `trailing`
+              // （紧贴最小化左）；工作区不再浮角钮。开合仍走 [aiPanelOpenProvider]
+              // 单布尔：宽窗常驻右轨，窄窗按钮置灰 + 开关复位（2026-11-14）。
+              Expanded(
+                // 左：扁平导航（无面板，贴窗口底）；右：内容浮面卡（4px 环缝内）。
+                //
+                // ⚠️ 焦点顺序必须按**控件树**走：默认的 ReadingOrder 策略按**几何位置**
+                // 排序 ⇒ 侧栏与内容区会**交错**（实测：灵感→全部→日历→卡片乙→收藏→
+                // 卡片甲），读屏/键盘用户会在导航和内容间乱跳。改成 WidgetOrder 后是
+                // 侧栏（新建→笔记→画布→四视图）→ 内容区。
+                child: FocusTraversalGroup(
+                  // **显式编号**取代 widget 树序（2026-10-21，P0）：
+                  // 树序一旦被重排（加一层包装、挪一个分支）Tab 顺序会悄悄变，而
+                  // 这里的顺序是"先导航、再列表、最后详情"的**产品决定**，不该由
+                  // 实现细节决定。未编号的节点（编辑器内部块、日历等）由策略的
+                  // secondary（默认 ReadingOrder，按几何）兜底。
+                  policy: OrderedTraversalPolicy(),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      // 60 图标轨：常驻脊梁，平铺窗口底，不折叠。**第 1 段**。
+                      const FocusTraversalOrder(
+                        order: NumericFocusOrder(10),
+                        child: AppIconRail(),
+                      ),
+                      Expanded(
+                        // 环缝已**全部取消**（2026-10-20 用户定）：顶 0 / 左 0 之后，
+                        // 右 / 下边距也去掉 ⇒ 卡片右缘贴窗右、下缘贴窗底；贴窗的那
+                        // 三只角随之改直角，只有左上角留圆角（见 [_kPanelRadius]）。
+                        child: Stack(
+                          children: <Widget>[
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                Expanded(
+                                  child: _FloatingPanel(child: cardChild),
+                                ),
+                                // AI 右栏：**最后一段**（导航 → 列表 → 详情 → AI）。
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(40),
+                                  child: _AiRailSlot(open: aiInline),
+                                ),
+                              ],
+                            ),
+                            // **列表列折叠钮**：悬浮在内容卡左上角的固定件，2026-10-21
+                            // 用户定从标题栏搬来。它**不随列表列宽度动画移动**（列表
+                            // 240 → 0 时它仍在原坐标，只是落点从列表头变成编辑页），
+                            // 这样"记住按钮位置"。Tab 序给 15（轨 10 之后、列表 20 之前）。
+                            //
+                            // 灵感页没有列表列 ⇒ 不渲染（按了什么都不动的钮不如没有）。
+                            if (view != HomeView.timeline)
+                              const Positioned(
+                                left: _kCollapseButtonLeft,
+                                top: _kCollapseButtonTop,
+                                child: FocusTraversalOrder(
+                                  order: NumericFocusOrder(15),
+                                  child: SidebarCollapseButton(),
+                                ),
                               ),
-                            ],
-                          ),
-                          // **列表列折叠钮**：悬浮在内容卡左上角的固定件，2026-10-21
-                          // 用户定从标题栏搬来。它**不随列表列宽度动画移动**（列表
-                          // 240 → 0 时它仍在原坐标，只是落点从列表头变成编辑页），
-                          // 这样"记住按钮位置"。Tab 序给 15（轨 10 之后、列表 20 之前）。
-                          //
-                          // 灵感页没有列表列 ⇒ 不渲染（按了什么都不动的钮不如没有）。
-                          if (view != HomeView.timeline)
+                            // **AI 折叠钮**：悬浮在内容卡右上角的固定件（2026-11-24
+                            // 用户定：与左侧折叠钮对称，固定位置不随面板开合移动）。
+                            // Tab 序给 45（AI 轨 40 之后）。
                             const Positioned(
-                              left: _kCollapseButtonLeft,
+                              right: _kCollapseButtonRight,
                               top: _kCollapseButtonTop,
                               child: FocusTraversalOrder(
-                                order: NumericFocusOrder(15),
-                                child: SidebarCollapseButton(),
+                                order: NumericFocusOrder(45),
+                                child: AiCollapseButton(),
                               ),
                             ),
-                          // **AI 折叠钮**：悬浮在内容卡右上角的固定件（2026-11-24
-                          // 用户定：与左侧折叠钮对称，固定位置不随面板开合移动）。
-                          // Tab 序给 45（AI 轨 40 之后）。
-                          const Positioned(
-                            right: _kCollapseButtonRight,
-                            top: _kCollapseButtonTop,
-                            child: FocusTraversalOrder(
-                              order: NumericFocusOrder(45),
-                              child: AiCollapseButton(),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
@@ -452,12 +478,27 @@ class HomeScreen extends ConsumerWidget {
         ? onChrome
         : AppTheme.disabledInk(onChrome);
     // 24×24 按钮 + 18px 图标（2026-11-24 用户定：比原来小一圈，更紧凑）。
+    // hover 底统一为 `onChrome@10%`（2026-11-24）：与撤销/重做的"可用即亮 +
+    // 悬浮只铺热区"同口径，不再用 M3 默认的水波纹（在 chrome 色上偏亮）。
     final ButtonStyle smallStyle = IconButton.styleFrom(
       minimumSize: const Size.square(24),
       maximumSize: const Size.square(24),
       padding: EdgeInsets.zero,
       iconSize: Tokens.iconSm,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ).copyWith(
+      // 关掉 M3 水波纹（2026-11-24 用户实报"按下去还是水波纹"）：24px 的小钮
+      // 上那团扩散圆太抢眼，且与全站"只铺热区底"的语言冲突。按下改走同一档
+      // 10% 平底 —— 有反馈、无扩散。
+      splashFactory: NoSplash.splashFactory,
+      overlayColor: WidgetStateProperty.resolveWith((Set<WidgetState> states) {
+        if (states.contains(WidgetState.hovered) ||
+            states.contains(WidgetState.focused) ||
+            states.contains(WidgetState.pressed)) {
+          return onChrome.withValues(alpha: 0.10);
+        }
+        return null;
+      }),
     );
     return <Widget>[
       IconButton(

@@ -704,4 +704,66 @@ void main() {
       reason: '软删进回收站，不是硬删',
     );
   });
+
+  /// 鼠标侧键映射（2026-11-24）：纯函数，先钉语义再钉接线。
+  test('navCommandForMouseButtons：XButton1→nav.back / XButton2→nav.forward / 其它→null', () {
+    expect(navCommandForMouseButtons(kBackMouseButton), 'nav.back');
+    expect(navCommandForMouseButtons(kForwardMouseButton), 'nav.forward');
+    expect(
+      navCommandForMouseButtons(kPrimaryMouseButton),
+      isNull,
+      reason: '普通左键不是导航',
+    );
+    expect(
+      navCommandForMouseButtons(kSecondaryMouseButton),
+      isNull,
+      reason: '右键留给上下文菜单',
+    );
+    expect(
+      navCommandForMouseButtons(kBackMouseButton | kForwardMouseButton),
+      'nav.back',
+      reason: '两位同时出现时优先后退（浏览器同口径）',
+    );
+  });
+
+  testWidgets('鼠标侧键真的驱动统一历史：XButton1 后退、XButton2 前进', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pump(tester);
+
+    // 造一步可退的历史：灵感 → 日历。
+    await tapViewTab(tester, '日历');
+    expect(container.read(navHistoryProvider).view, HomeView.calendar);
+
+    Future<void> sideButton(int buttons) async {
+      await tester.sendEventToBinding(
+        PointerDownEvent(
+          position: const Offset(600, 400),
+          buttons: buttons,
+          kind: PointerDeviceKind.mouse,
+        ),
+      );
+      await tester.sendEventToBinding(
+        const PointerUpEvent(
+          position: Offset(600, 400),
+          kind: PointerDeviceKind.mouse,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await sideButton(kBackMouseButton);
+    expect(
+      container.read(navHistoryProvider).view,
+      HomeView.timeline,
+      reason: 'XButton1 = 上一步（走 nav.back 命令，与 Alt+← 同一条路）',
+    );
+
+    await sideButton(kForwardMouseButton);
+    expect(
+      container.read(navHistoryProvider).view,
+      HomeView.calendar,
+      reason: 'XButton2 = 下一步',
+    );
+  });
 }
