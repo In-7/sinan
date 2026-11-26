@@ -423,7 +423,9 @@ void main() {
     expect(highlighted, isTrue, reason: '命中词必须披主题色加粗高亮');
   });
 
-  testWidgets('日历「写日记」只落今天：点选别天不改变新建日期', (WidgetTester tester) async {
+  testWidgets('日历只读：没有「写日记」入口，也不会因此新建任何笔记', (WidgetTester tester) async {
+    // 2026-11-26 用户定：日历页"暂时先只阅读和看"，写日记入口整块撤掉
+    //（卡片底部 + 左列各一处）。这条闸门保证它不会悄悄回来。
     final ProviderContainer container = await pumpHub(
       tester,
       titles: <String>['甲'],
@@ -431,30 +433,17 @@ void main() {
 
     await selectView(tester, container, HomeView.calendar);
 
-    // 点选 15 号回看（任何月份都有 15 号，且不会与相邻月补位重号）。
-    // ⚠️ 必须取 `.first`：日历栅格在**篇目卡之上**，而卡片上的日期也渲染成裸日号
-    // ⇒ 当"今天"正好是 15 号（夹具里那篇笔记建于今天）时会出现第二个 "15"
-    // （2026-10-15 实测：`find.text('15')` 撞出 w600 格子 + w400 卡片日期）。
+    expect(find.text('写日记'), findsNothing, reason: '写日记入口已撤');
+    expect(find.byTooltip('为今天写一篇日记'), findsNothing);
+
+    // 点选某天只改变回看日期，绝不产生新笔记。
+    final int before = container.read(notesProvider).value!.length;
     await tester.tap(find.text('15').first);
     await tester.pumpAndSettle();
-
-    await tester.tap(find.text('写日记'));
-    await tester.pumpAndSettle();
-
-    // 新建的是无标题那篇（库里唯一非「甲」的篇目）。
-    final Note created = container
-        .read(notesProvider)
-        .value!
-        .firstWhere((Note n) => n.title.isEmpty);
-    final DateTime now = DateTime.now();
-    final DateTime today = DateTime(now.year, now.month, now.day);
     expect(
-      !created.createdAt.isBefore(today) &&
-          created.createdAt.isBefore(today.add(const Duration(days: 1))),
-      isTrue,
-      reason:
-          '写日记只写今天（实际 ${created.createdAt}）——点选日只用于回看，'
-          '不得盖住新建日期',
+      container.read(notesProvider).value!.length,
+      before,
+      reason: '浏览日历不写任何东西',
     );
   });
 

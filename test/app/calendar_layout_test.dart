@@ -116,7 +116,7 @@ void main() {
       findsOneWidget,
       reason: '篇目区在左列',
     );
-    expect(find.byType(CalendarDayRow), findsNothing, reason: '无笔记时无列表行');
+    expect(find.byType(NoteListRow), findsNothing, reason: '无笔记时无列表行');
     expect(
       find.byType(NoteListColumn),
       findsNothing,
@@ -194,7 +194,7 @@ void main() {
     // 篇目已在**左列**，且不再显示「新建 N 篇」小标题（列表本身就是确数）。
     Finder dayRows() => find.descendant(
       of: find.byType(CalendarListColumn),
-      matching: find.byType(CalendarDayRow),
+      matching: find.byType(NoteListRow),
     );
     expect(dayRows(), findsNWidgets(2), reason: '笔记 + 画布两行都在左列');
     expect(find.textContaining('新建 2 篇'), findsNothing, reason: '不显示篇数小标题');
@@ -258,6 +258,44 @@ void main() {
       container.read(selectedNoteIdProvider),
       isNotNull,
       reason: '右格恒为详情：点左列行才出编辑器 / 画布',
+    );
+  });
+
+  testWidgets('日历左列复用列表行：画布行带 72px 鸟瞰、且只读无「更多」', (
+    WidgetTester tester,
+  ) async {
+    // 2026-11-26：日历左列不再自绘 `CalendarDayRow`，直接用 [NoteListRow]
+    // —— 列宽同为 216 可用，所以画布行自动获得与画布页列表一致的整图鸟瞰。
+    await pumpCalendar(
+      tester,
+      titles: const <String>['甲笔记'],
+      canvasTitles: const <String>['乙画布'],
+    );
+
+    Finder inCol(Finder of) =>
+        find.descendant(of: find.byType(CalendarListColumn), matching: of);
+
+    expect(inCol(find.byType(NoteListRow)), findsNWidgets(2));
+    expect(
+      inCol(find.byType(CanvasThumbnailView)),
+      findsOneWidget,
+      reason: '画布行复用列表行的 72px 鸟瞰（不再是标题旁的小角标）',
+    );
+    final SizedBox thumbBox = tester.widget<SizedBox>(
+      find
+          .ancestor(
+            of: inCol(find.byType(CanvasThumbnailView)),
+            matching: find.byType(SizedBox),
+          )
+          .first,
+    );
+    expect(thumbBox.height, 72, reason: '与笔记列表同高');
+
+    // 只读：日历行不传删除 / 收藏 ⇒ 没有「···」入口。
+    expect(
+      inCol(find.byTooltip('更多')),
+      findsNothing,
+      reason: '日历页只读，行内无条目菜单',
     );
   });
 

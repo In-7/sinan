@@ -423,7 +423,7 @@ class _NoteListColumnState extends ConsumerState<NoteListColumn> {
                       );
                     }
                     final Note n = row as Note;
-                    return _NoteRow(
+                    return NoteListRow(
                       // key 钉在 **noteId**（2026-10-21）：`ListView.builder` 按**下标**
                       // 复用 Element，无 key 时 `_NoteRowState` 里的 hover / 键盘焦点锚
                       // 会跟着**位置**走而不是跟着笔记走——新建一篇插到最前，所有行下移
@@ -902,21 +902,29 @@ class _ListEmpty extends StatelessWidget {
   }
 }
 
-/// 单行笔记：标题（1 行 w600 浓墨）+ 摘要（2 行 w400 淡墨）+ 右对齐相对时间。
+/// **单行笔记**（公共件，2026-11-26 从 `_NoteRow` 提出来）：标题（1 行 w600
+/// 浓墨）+ 摘要（2 行 w400 淡墨）/ **画布行改为 72px 整图鸟瞰** + 右对齐相对时间。
 /// **行首不放 kind 图标**（2026-10-21 用户定），**删除走右键菜单**（同日定，行内
 /// 不再有垃圾桶按钮——常驻的时间 + 桶把右缘占成一条竖列，视觉很重）。
 /// 选中 / hover 底与 60 轨同口径（选中 = hover 2×）。
-class _NoteRow extends StatefulWidget {
-  const _NoteRow({
+///
+/// 两个消费方：
+/// - [NoteListColumn]：`全部 / 笔记 / 画布 / 收藏` 视图的列表列（全参数）；
+/// - `CalendarListColumn`（`home_hub.dart`）：日历左列"选中日篇目"，
+///   **只传 note / onOpen** ⇒ 不显示「···」、不响应右键、↑/↓ 不接管
+///   （日历页只读，2026-11-26 用户定）。两者列宽同为 240（216 可用），
+///   所以形态天然一致，画布行同样带鸟瞰。
+class NoteListRow extends StatefulWidget {
+  const NoteListRow({
     super.key,
     required this.note,
-    required this.selected,
-    required this.active,
-    required this.query,
     required this.onOpen,
-    required this.onNavigate,
-    required this.onDelete,
-    required this.onToggleFavorite,
+    this.selected = false,
+    this.active = false,
+    this.query = '',
+    this.onNavigate,
+    this.onDelete,
+    this.onToggleFavorite,
     this.anchorKey,
   });
 
@@ -936,17 +944,21 @@ class _NoteRow extends StatefulWidget {
   final VoidCallback onOpen;
 
   /// ↑/↓ 由本行方向键快捷键触发，回调给父列切上/下一篇（父才知道全局顺序）。
-  final ValueChanged<int> onNavigate;
+  /// `null` ⇒ 不接管方向键（日历只读列表用）。
+  final ValueChanged<int>? onNavigate;
 
   /// 行内「删除」（软删进全局回收站）。
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
 
   /// 收藏 / 取消收藏（`Note.promotedAt` 非空 = 已收藏；收藏项在列表置顶，
   /// 见 `NoteStore.allNotes` 的 ORDER BY）。
-  final VoidCallback onToggleFavorite;
+  final VoidCallback? onToggleFavorite;
+
+  /// 两个动作都没传 ⇒ 本行**没有条目菜单**（「···」不出现、右键不响应）。
+  bool get _hasMenu => onDelete != null || onToggleFavorite != null;
 
   @override
-  State<_NoteRow> createState() => _NoteRowState();
+  State<NoteListRow> createState() => _NoteListRowState();
 }
 
 /// ↑/↓ 的意图（带方向 delta）：行内 [SingleActivator] 快捷键映射到它，动作回调给父
@@ -956,7 +968,7 @@ class _RowNavIntent extends Intent {
   final int delta;
 }
 
-class _NoteRowState extends State<_NoteRow> {
+class _NoteListRowState extends State<NoteListRow> {
   bool _hover = false;
 
   /// 本行的条目菜单是否正开着（2026-11-20 修 bug：点「···」后鼠标移向菜单时
@@ -972,12 +984,15 @@ class _NoteRowState extends State<_NoteRow> {
   }
 
   @override
-  void didUpdateWidget(_NoteRow old) {
+  void didUpdateWidget(NoteListRow old) {
     super.didUpdateWidget(old);
     // 被选中（点开 / ↑↓ 预览切到这篇）⇒ 帧末把自己滚进视野 + 接管焦点。这样 ↑/↓ 的
     // "键盘锚"始终跟着选中行走，连续按不会断；只抢**行**的焦点、不抢编辑器（locate
     // 不带 focus）。放 post-frame：didUpdateWidget 在 build 期，布局还没定。
-    if (widget.selected && !old.selected) {
+    // ⚠️ 只在**有 ↑/↓ 导航**（笔记列）时才接管焦点：日历那种只读列表传
+    // `onNavigate: null`，抢焦点没有收益，还会把焦点从右侧编辑器拿走
+    //（2026-11-26 公共化时补的隔离）。
+    if (widget.selected && !old.selected && widget.onNavigate != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _revealIfNeeded();
@@ -1027,6 +1042,8 @@ class _NoteRowState extends State<_NoteRow> {
   /// 入口与样式对齐左侧旧列表 `NoteListView._openMenu`：零尺寸矩形锚在指针处、
   /// 危险项用 `scheme.error`。
   Future<void> _openMenu(Offset position) async {
+    // 无动作（日历只读行）⇒ 根本不该弹菜单，连"菜单目标"标记都不置。
+    if (!widget._hasMenu) return;
     // 菜单开着期间把本行标成"菜单目标"（2026-11-20 修 bug：点「···」后鼠标移向
     // 菜单 ⇒ onExit 把 _hover 置 false ⇒ 悬浮底色消失，不知道点到哪行）。照移动端
     // `NoteListView._openMenu` 的 `_menuOpen` 先例：菜单开着 ⇒ 行保持 hover 底色。
@@ -1045,42 +1062,44 @@ class _NoteRowState extends State<_NoteRow> {
       items: <PopupMenuEntry<void>>[
         // 收藏 / 取消收藏（2026-11-20 用户定）：与移动端 `NoteListView._openMenu`
         // 同款（收藏 / 删除）。收藏项列表置顶（promoted_at，见 NoteStore.allNotes）。
-        PopupMenuItem<void>(
-          onTap: widget.onToggleFavorite,
-          child: Row(
-            children: <Widget>[
-              if (promoted)
-                const tabler.StarFilled(
+        if (widget.onToggleFavorite != null)
+          PopupMenuItem<void>(
+            onTap: widget.onToggleFavorite,
+            child: Row(
+              children: <Widget>[
+                if (promoted)
+                  const tabler.StarFilled(
+                    height: Tokens.iconSm,
+                    width: Tokens.iconSm,
+                    strokeWidth: Tokens.iconStroke,
+                  )
+                else
+                  const tabler.Star(
+                    height: Tokens.iconSm,
+                    width: Tokens.iconSm,
+                    strokeWidth: Tokens.iconStroke,
+                  ),
+                const SizedBox(width: Tokens.spaceSm),
+                Text(promoted ? '取消收藏' : '收藏'),
+              ],
+            ),
+          ),
+        if (widget.onDelete != null)
+          PopupMenuItem<void>(
+            onTap: widget.onDelete,
+            child: Row(
+              children: <Widget>[
+                tabler.Trash(
                   height: Tokens.iconSm,
                   width: Tokens.iconSm,
                   strokeWidth: Tokens.iconStroke,
-                )
-              else
-                const tabler.Star(
-                  height: Tokens.iconSm,
-                  width: Tokens.iconSm,
-                  strokeWidth: Tokens.iconStroke,
+                  color: scheme.error,
                 ),
-              const SizedBox(width: Tokens.spaceSm),
-              Text(promoted ? '取消收藏' : '收藏'),
-            ],
+                const SizedBox(width: Tokens.spaceSm),
+                Text('删除', style: TextStyle(color: scheme.error)),
+              ],
+            ),
           ),
-        ),
-        PopupMenuItem<void>(
-          onTap: widget.onDelete,
-          child: Row(
-            children: <Widget>[
-              tabler.Trash(
-                height: Tokens.iconSm,
-                width: Tokens.iconSm,
-                strokeWidth: Tokens.iconStroke,
-                color: scheme.error,
-              ),
-              const SizedBox(width: Tokens.spaceSm),
-              Text('删除', style: TextStyle(color: scheme.error)),
-            ],
-          ),
-        ),
       ],
     );
     // 菜单关闭（showMenu 返回）⇒ 复位「菜单目标」标记。此时若鼠标仍悬在本行，
@@ -1149,8 +1168,12 @@ class _NoteRowState extends State<_NoteRow> {
     // 认行）；只有带词才切 `Text.rich` 做命中高亮。
     // 外层 Padding 常驻避让「更多」钮（见 [_kMoreHorizontalReserve]）——Text
     // 本身不变，find.text 仍命中；只是可用宽收 20，截断发生在按钮左缘。
+    // 右侧预留只在**真有「···」**时才留：日历只读行没有按钮，白留 17px 会让
+    // 标题无谓变短（2026-11-26 公共化时补的隔离）。
     Widget rich(String text, int maxLines, TextStyle base) => Padding(
-      padding: const EdgeInsets.only(right: _kMoreHorizontalReserve),
+      padding: EdgeInsets.only(
+        right: widget._hasMenu ? _kMoreHorizontalReserve : 0,
+      ),
       child: widget.query.isEmpty
           ? Text(
               text,
@@ -1190,7 +1213,7 @@ class _NoteRowState extends State<_NoteRow> {
           ),
           _RowNavIntent: CallbackAction<_RowNavIntent>(
             onInvoke: (_RowNavIntent intent) {
-              widget.onNavigate(intent.delta);
+              widget.onNavigate?.call(intent.delta);
               return null;
             },
           ),
@@ -1220,8 +1243,10 @@ class _NoteRowState extends State<_NoteRow> {
                 },
                 // 右键（2026-10-21 用户定）：删除从行内挪进**条目菜单**——入口与
                 // 样式对齐左侧旧列表 `NoteListView`（指针处弹出、危险项红字）。
-                onSecondaryTapDown: (TapDownDetails d) =>
-                    _openMenu(d.globalPosition),
+                // 无动作的行（日历只读）不响应右键 —— 弹一个空菜单还不如不弹。
+                onSecondaryTapDown: widget._hasMenu
+                    ? (TapDownDetails d) => _openMenu(d.globalPosition)
+                    : null,
                 child: Container(
                   // 键盘高亮行挂锚（滚进视口用）；其余行为 null。
                   key: widget.anchorKey,
@@ -1277,43 +1302,45 @@ class _NoteRowState extends State<_NoteRow> {
                       // 不参与标题/摘要布局、不撑高行高。hover 露出，点击弹条目菜单。
                       // ⚠️ 菜单开着也算可见（点按钮后鼠标移向菜单时 onExit 置
                       // _hover=false ⇒ 按钮消失，靠 _menuOpen 保住）。
-                      Positioned(
-                        // 2026-11-21：top/right 同为 1（用户定间距一致）——top 上提
-                        // 3 让 24 热区中心与 18 标题中心都在 y=13；right 收到 1，
-                        // 水平避让随之从 20 改 17（见 _kMoreHorizontalReserve）。
-                        top: _kMoreTop,
-                        right: _kMoreRight,
-                        child: Visibility(
-                          visible: _hover || _menuOpen,
-                          maintainSize: true,
-                          maintainAnimation: true,
-                          maintainState: true,
-                          child: IconButton(
-                            key: _moreKey,
-                            tooltip: '更多',
-                            iconSize: Tokens.iconSm,
-                            // 热区 24（触达下限）：浮层不占行高，所以能比标题行高
-                            // 18 大一圈、好点。
-                            style: IconButton.styleFrom(
-                              minimumSize: const Size.square(24),
-                              maximumSize: const Size.square(24),
-                              padding: EdgeInsets.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              // hover 底色圆角跟行背景同一档（Bauhaus.radius=10），
-                              // 不再用 IconButton 默认 CircleBorder（2026-11-20 定）。
-                              shape: const RoundedRectangleBorder(
-                                borderRadius: Bauhaus.radius,
+                      // ⚠️ 没有动作（日历只读行）⇒ 整枚按钮不存在，标题也不必右侧避让。
+                      if (widget._hasMenu)
+                        Positioned(
+                          // 2026-11-21：top/right 同为 1（用户定间距一致）——top 上提
+                          // 3 让 24 热区中心与 18 标题中心都在 y=13；right 收到 1，
+                          // 水平避让随之从 20 改 17（见 _kMoreHorizontalReserve）。
+                          top: _kMoreTop,
+                          right: _kMoreRight,
+                          child: Visibility(
+                            visible: _hover || _menuOpen,
+                            maintainSize: true,
+                            maintainAnimation: true,
+                            maintainState: true,
+                            child: IconButton(
+                              key: _moreKey,
+                              tooltip: '更多',
+                              iconSize: Tokens.iconSm,
+                              // 热区 24（触达下限）：浮层不占行高，所以能比标题行高
+                              // 18 大一圈、好点。
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size.square(24),
+                                maximumSize: const Size.square(24),
+                                padding: EdgeInsets.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                // hover 底色圆角跟行背景同一档（Bauhaus.radius=10），
+                                // 不再用 IconButton 默认 CircleBorder（2026-11-20 定）。
+                                shape: const RoundedRectangleBorder(
+                                  borderRadius: Bauhaus.radius,
+                                ),
                               ),
+                              icon: const tabler.Dots(
+                                height: Tokens.iconSm,
+                                width: Tokens.iconSm,
+                                strokeWidth: Tokens.iconStroke,
+                              ),
+                              onPressed: _openMenuAtButton,
                             ),
-                            icon: const tabler.Dots(
-                              height: Tokens.iconSm,
-                              width: Tokens.iconSm,
-                              strokeWidth: Tokens.iconStroke,
-                            ),
-                            onPressed: _openMenuAtButton,
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),

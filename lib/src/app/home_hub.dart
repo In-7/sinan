@@ -19,6 +19,7 @@ import '../theme/focus_ring.dart';
 import '../theme/noise_texture.dart';
 import '../theme/tokens.dart';
 import 'note_display.dart';
+import 'note_list_column.dart' show NoteListRow;
 import 'providers.dart';
 import 'search_provider.dart';
 
@@ -35,8 +36,9 @@ import 'search_provider.dart';
 ///   什么直接看前几张卡即可（2026-09-29 用户定：不单设「最近」视图）。
 /// - [HomeView.calendar]：**日记**——按 `createdAt` 回看当天新建的笔记 / 画布
 ///   （2026-11-14 用户定）。桌面壳是左 [CalendarListColumn]（240 月份网格）
-///   + 右格恒为详情；选中日篇目在**左列**（列表行，与日期留白 12）；
-///   「写日记」只写今天、只建笔记。
+///   + 右格恒为详情；选中日篇目在**左列**（列表行，与日期留白 12）。
+///   **只读**（2026-11-26 用户定"暂时先只阅读和看"）：写日记入口已撤，
+///   本视图只按 `createdAt` 回看，不产生任何写入。
 /// - [HomeView.favorites]：收藏（[Note.promotedAt] 非空），跨形态统一。
 ///
 /// 📌 形态与视图的关系（2026-11-09 收口）：**笔记 / 画布自 2026-10-21 起就是
@@ -162,11 +164,10 @@ enum NoteSort {
 ///
 /// 2026-11-20 起按 [NoteSpace] 分家：笔记页与画布页各存一份排序，互不共享。
 /// 调用点必须传空间（`homeSortProvider(space)`）；旧的全局写法已不存在。
-final homeSortProvider = NotifierProvider.family<
-  HomeSortNotifier,
-  NoteSort,
-  NoteSpace
->(HomeSortNotifier.new);
+final homeSortProvider =
+    NotifierProvider.family<HomeSortNotifier, NoteSort, NoteSpace>(
+      HomeSortNotifier.new,
+    );
 
 class HomeSortNotifier extends Notifier<NoteSort> {
   HomeSortNotifier(this.space);
@@ -274,11 +275,10 @@ typedef HomeItemsArgs = ({HomeView view, String? tag});
 /// 「只看收藏」筛选开关（2026-11-20 用户定）：查看收藏的入口**不加导航**，
 /// 走筛选的这个 toggle（叠加在当前视图上，只列收藏项）。
 /// 按 [NoteSpace] 分家（2026-11-20）：笔记页 / 画布页的「只看收藏」互不影响。
-final favoriteOnlyProvider = NotifierProvider.family<
-  FavoriteOnlyNotifier,
-  bool,
-  NoteSpace
->(FavoriteOnlyNotifier.new);
+final favoriteOnlyProvider =
+    NotifierProvider.family<FavoriteOnlyNotifier, bool, NoteSpace>(
+      FavoriteOnlyNotifier.new,
+    );
 
 class FavoriteOnlyNotifier extends Notifier<bool> {
   FavoriteOnlyNotifier(this.space);
@@ -297,7 +297,9 @@ final homeItemsProvider = Provider.autoDispose
       final List<Note> all = ref.watch(notesProvider).value ?? const <Note>[];
       // 2026-11-20：排序 / 只看收藏按**空间**分家（笔记页 ≠ 画布页）。
       final NoteSpace space = args.view.space;
-      final Comparator<Note> order = ref.watch(homeSortProvider(space)).comparator;
+      final Comparator<Note> order = ref
+          .watch(homeSortProvider(space))
+          .comparator;
       final List<Note> scope = switch (args.view) {
         // 灵感**不读笔记池**：它是独立表 `stream_items`，由
         // `StreamView` 自行渲染。这里给空列表是"此视图没有笔记项"的诚实回答——
@@ -405,20 +407,12 @@ final canvasThumbnailProvider = FutureProvider.autoDispose
 /// 3. **卡片** [_NoteCard] 用现成卡片三件套（[AppTheme.cardFill] / [cardStroke] /
 ///    [cardFillHover]）——静止态**有底色**（与列表行的"显式透明"相反：卡片本就
 ///    该是一块浮起的板子）。每张接 [FocusRing]（§5.2 键盘可达）。
-/// 日历「写日记」**只落今天、只新建笔记**（2026-11-14 用户定）。
-/// 画布不走这个入口，但日记页会照常显示当天新建的画布结果。
-void _createDiaryToday(WidgetRef ref) {
-  unawaited(() async {
-    final Note n = await ref.read(notesProvider.notifier).createNote();
-    ref.read(locateProvider.notifier).locate(noteId: n.id, focus: true);
-  }());
-}
-
 /// **日历左列**（240 宽，2026-11-14 用户定）：日期面板搬到笔记列表列的位置，
 /// 同样尺寸、同样可折叠，但内容是月份网格而不是笔记行。
 ///
 /// 不复用 [NoteListColumn]——它写死了搜索 / 筛选 / 新建分半钮与笔记行数据源，
-/// 而日历页「筛选和搜索都不需要」。这里只复用日历自己的单元格与写日记入口。
+/// 而日历页「筛选和搜索都不需要」。这里只复用日历自己的单元格（**只读**：
+/// 2026-11-26 撤掉写日记入口后，本列不含任何写入控件）。
 ///
 /// **骨架与 [NoteListColumn] 同构**（2026-11-14 用户定）：① 工具行留 36 高
 /// 给悬浮折叠钮让位 ② 标题行（「M月D日」+ 回到今天 + 切月）与「笔记 12」同位
@@ -438,6 +432,8 @@ class CalendarListColumn extends ConsumerWidget {
     final List<Note> dayNotes =
         byDay[_calDayKey(sel.selected)] ?? const <Note>[];
     final DateTime today = _calDayKey(DateTime.now());
+    // 行高亮跟着"真正打开的那篇"（右格详情），与笔记列表同口径。
+    final String? selectedId = ref.watch(selectedNoteIdProvider);
 
     final DateTime first = DateTime(sel.month.year, sel.month.month);
     final int daysInMonth = DateTime(
@@ -550,19 +546,12 @@ class CalendarListColumn extends ConsumerWidget {
                     ),
                   ),
                 ),
-                Container(
-                  height: 1,
-                  color: Bauhaus.dividerSoft(theme.brightness),
-                ),
-                const SizedBox(height: Tokens.spaceXs),
-                _DiaryEntryButton(
-                  day: today,
-                  onTap: () => _createDiaryToday(ref),
-                  compact: true,
-                ),
                 // ⑤ 日期 ↔ 篇目**留白 12**（2026-11-14 用户定）：不加发丝、
                 //    也不放「新建 N 篇」小标题——列表本身就是确数，用户不需要
                 //    再读一遍数字。只用空白把两段分开。
+                //
+                // 📌 2026-11-26：这里原本还有「写日记」入口（发丝 + 按钮）；
+                //    日历页改为**只读**（用户定"暂时先只阅读和看"），整块撤掉。
                 const SizedBox(height: Tokens.spaceMd),
                 // ⑥ 选中日篇目：从右格搬进左列，外观与笔记列表行一致。
                 //    笔记 / 画布混排，点开走唯一跳转通道。
@@ -577,16 +566,19 @@ class CalendarListColumn extends ConsumerWidget {
                             ),
                           ),
                         )
+                      // 直接复用笔记列表的公共行 [NoteListRow]：列宽同为 216 可用，
+                      // 画布行因此自动带上 72px 鸟瞰（与画布页列表一致）。
+                      // **只读**：不传删除 / 收藏 ⇒ 无「···」、右键不弹；
+                      // 不传 onNavigate ⇒ 方向键不接管。
                       : ListView.builder(
                           itemCount: dayNotes.length,
-                          itemBuilder: (BuildContext _, int i) => Padding(
-                            padding: const EdgeInsets.only(bottom: 2),
-                            child: CalendarDayRow(
-                              note: dayNotes[i],
-                              onTap: () => ref
-                                  .read(locateProvider.notifier)
-                                  .locate(noteId: dayNotes[i].id),
-                            ),
+                          itemBuilder: (BuildContext _, int i) => NoteListRow(
+                            key: ValueKey<String>(dayNotes[i].id),
+                            note: dayNotes[i],
+                            selected: dayNotes[i].id == selectedId,
+                            onOpen: () => ref
+                                .read(locateProvider.notifier)
+                                .locate(noteId: dayNotes[i].id),
                           ),
                         ),
                 ),
@@ -775,109 +767,6 @@ class _TinyButtonState extends State<_TinyButton> {
   }
 }
 
-/// 日历左列「选中日篇目」的**列表行**（2026-11-14 用户定）。
-///
-/// 外观**照抄 [NoteListColumn] 的 `_NoteRow`**：内缩 4 的圆角块、内距 8/12、
-/// 标题 `bodyMedium w600` + 摘要 `bodySmall` 两行、hover 叠 `hoverOverlay`、
-/// 行首不放 kind 图标（项目 2026-10-21 定）。画布只在标题**末尾**补一枚小角标，
-/// 因为日历是笔记 / 画布混排，需要一点点辨识度，且不占行首、不动左缘。
-class CalendarDayRow extends StatefulWidget {
-  const CalendarDayRow({super.key, required this.note, required this.onTap});
-
-  final Note note;
-  final VoidCallback onTap;
-
-  @override
-  State<CalendarDayRow> createState() => _CalendarDayRowState();
-}
-
-class _CalendarDayRowState extends State<CalendarDayRow> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Brightness b = theme.brightness;
-    final Note n = widget.note;
-    final bool isCanvas = n.kind == NoteKind.canvas;
-    final String title = noteDisplayTitle(n);
-    final String summary = n.summary.trim();
-    final TextStyle titleStyle =
-        theme.textTheme.bodyMedium?.copyWith(
-          color: Bauhaus.ink(b),
-          fontWeight: FontWeight.w600,
-        ) ??
-        const TextStyle();
-    final TextStyle summaryStyle =
-        theme.textTheme.bodySmall?.copyWith(color: Bauhaus.inkMuted(b)) ??
-        const TextStyle();
-
-    return MouseRegion(
-      onEnter: (_) {
-        if (mounted) setState(() => _hover = true);
-      },
-      onExit: (_) {
-        if (mounted) setState(() => _hover = false);
-      },
-      child: Semantics(
-        button: true,
-        label: title,
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: Tokens.spaceXs),
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.spaceMd - Tokens.spaceXs,
-              vertical: Tokens.spaceMd,
-            ),
-            decoration: BoxDecoration(
-              color: _hover ? AppTheme.hoverOverlay(b) : Colors.transparent,
-              borderRadius: Bauhaus.radius,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Flexible(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: titleStyle,
-                            ),
-                          ),
-                          if (isCanvas) ...<Widget>[
-                            const SizedBox(width: Tokens.spaceXs),
-                            CustomIcons.canvas(size: Tokens.iconXs + 4),
-                          ],
-                        ],
-                      ),
-                      if (summary.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: Tokens.spaceXxs),
-                        Text(
-                          summary,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: summaryStyle,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class CalendarPage extends ConsumerStatefulWidget {
   const CalendarPage({super.key});
 
@@ -961,7 +850,6 @@ class _HomeBody extends ConsumerWidget {
               onPickDay: onPickDay,
               onOpenNote: (Note n) =>
                   ref.read(locateProvider.notifier).locate(noteId: n.id),
-              onCreateToday: () => _createDiaryToday(ref),
             ),
           ),
         ),
@@ -1266,7 +1154,8 @@ class _FilterMenuButtonState extends ConsumerState<FilterMenuButton> {
           for (final (String tag, int count) in tags)
             PopupMenuItem<void>(
               // 点已选中的标签 = 取消（沿用旧 chips 的 toggle 语义）。
-              onTap: () => ref.read(listTagProvider(space).notifier).toggle(tag),
+              onTap: () =>
+                  ref.read(listTagProvider(space).notifier).toggle(tag),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
@@ -1344,9 +1233,9 @@ class _FilterMenuButtonState extends ConsumerState<FilterMenuButton> {
 /// 卡片网格：随窗口宽度自动增删列（[SliverGridDelegateWithMaxCrossAxisExtent]，
 /// 无写死列数）。
 ///
-/// 两种用法：`Expanded` 里自己滚（主页各视图，默认）；`shrinkWrap: true`
-/// 收缩成内容高、交给外层滚动体（日历选中日的篇目，2026-09-29 用户定：
-/// 篇目也从列表行改成卡片，与其余视图同语言）。
+/// 只在 `Expanded` 里自己滚（主页各视图）。2026-11-26 起不再有"嵌在外层滚动体
+/// 里收缩"的用法——那唯一一处（日历选中日篇目）随 `_CalendarView` 的死路径一并
+/// 删除，`shrinkWrap` / `padding` 两个参数也随之撤掉。
 class _CardsGrid extends StatelessWidget {
   const _CardsGrid({
     required this.items,
@@ -1354,13 +1243,6 @@ class _CardsGrid extends StatelessWidget {
     this.onUnfavorite,
     this.hitsById,
     this.highlightQuery,
-    this.shrinkWrap = false,
-    this.padding = const EdgeInsets.fromLTRB(
-      Tokens.spaceLg,
-      Tokens.spaceXs,
-      Tokens.spaceLg,
-      Tokens.spaceLg,
-    ),
   });
 
   final List<Note> items;
@@ -1376,17 +1258,15 @@ class _CardsGrid extends StatelessWidget {
   /// 搜索结果态的查询词（用于高亮）；浏览态为 `null`。
   final String? highlightQuery;
 
-  /// `true` = 高度收到内容（嵌在外层滚动体里用），并把滚动让给外层。
-  final bool shrinkWrap;
-
-  final EdgeInsetsGeometry padding;
-
   @override
   Widget build(BuildContext context) {
     return GridView.builder(
-      padding: padding,
-      shrinkWrap: shrinkWrap,
-      physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.spaceLg,
+        Tokens.spaceXs,
+        Tokens.spaceLg,
+        Tokens.spaceLg,
+      ),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         // 2026-10-01 用户定：每行 **5** 个、加大留白（取代 2026-09-30 的
         // 每行 6 个/间距 12——6 块白砖阵列在空白卡多时显挤）。列数公式仍是
@@ -1924,11 +1804,13 @@ String _escapeRegExp(String s) => s.replaceAllMapped(
 /// 2026-09-26 用户定：周一起始；标记 = 日期下小圆点（≥3 篇两枚，不显数字）；
 /// 今天 = 细描边圈（不填充）；选中 = 玻璃 tint 填充。
 ///
-/// 2026-09-29 用户定：日历网格独占**一张卡片**（自有底色 / 颗粒 / 阴影），
-/// 卡片底部常驻「写日记」入口（**只写今天**，点完直接打字；2026-09-29 再定：
-/// 点选日只管回看，不改变落笔日期）；选中日的篇目列表挪到**卡片之外、下方
+/// 2026-09-29 用户定：日历网格独占**一张卡片**（自有底色 / 颗粒 / 阴影）；
+/// 选中日的篇目列表挪到**卡片之外、下方
 /// 的页面背景上**——卡片与结果背景分开——且篇目本身也用**卡片网格**呈现
 /// （同日再定：列表行不直观，与其余视图统一成 [_NoteCard]）。
+///
+/// 📌 2026-11-26：卡片底部原有的「写日记」入口撤掉 —— 日历页**只读**
+/// （用户定"暂时先只阅读和看"），只负责按新建日期回看。
 class _CalendarView extends ConsumerWidget {
   const _CalendarView({
     required this.month,
@@ -1936,7 +1818,6 @@ class _CalendarView extends ConsumerWidget {
     required this.onPickMonth,
     required this.onPickDay,
     required this.onOpenNote,
-    required this.onCreateToday,
   });
 
   /// 当前显示月份（传任意一天即可，内部只看年月）。
@@ -1947,9 +1828,6 @@ class _CalendarView extends ConsumerWidget {
 
   /// 打开某篇（父层走 `locateProvider`，主页不直接导航）。
   final ValueChanged<Note> onOpenNote;
-
-  /// **写今天的日记**（父层建笔记并定位聚焦；与点选日无关）。
-  final VoidCallback onCreateToday;
 
   /// 日期归一化键（去时间，本地时区）。
   static DateTime _dayKey(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -2005,15 +1883,13 @@ class _CalendarView extends ConsumerWidget {
       );
     }
 
-    // 选中日的列表（日历正下方，单列叙事不出右栏）。
-    final List<Note> dayNotes = byDay[_dayKey(selected)] ?? const <Note>[];
-
     // 包豪斯扁平（2026-10-12）：白面 + 1px 发丝边 + 4px 硬边，无 bevel / 投影；
     // 与主区卡片、内容浮面卡同一套扁平语言。日历组浮在工作区浮面卡上。
     final Color panel = Bauhaus.surface(theme.brightness);
 
-    // 日历**卡片**：只装月份头 / 星期 / 网格 / 底部「写日记」。选中日的篇目
-    // 列表挪到卡片之外（见本方法 return 的第二段），两种背景分开。
+    // 日历**卡片**：只装月份头 / 星期 / 网格（2026-11-26 起只读，底部写日记
+    // 入口已撤；卡片下方的"选中日篇目卡片网格"同日删除——桌面壳走的是
+    // [CalendarListColumn]，那条路径在应用里永远走不到）。
     final Widget card = DecoratedBox(
       decoration: BoxDecoration(
         color: panel,
@@ -2077,12 +1953,8 @@ class _CalendarView extends ConsumerWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: Tokens.spaceSm),
-                // 卡片底部：一条发丝分隔 + 常驻「写日记」入口（像日记本每页
-                // 底下留白的那一行）。**只写今天**，点完直接打字。
-                Container(height: 1, color: Bauhaus.line(theme.brightness)),
-                const SizedBox(height: Tokens.spaceXs),
-                _DiaryEntryButton(day: today, onTap: onCreateToday),
+                // 卡片底部原本还有「写日记」入口（发丝 + 按钮）；日历页改为
+                // **只读**（2026-11-26 用户定），整块撤掉，网格直接收尾。
               ],
             ),
           ),
@@ -2090,89 +1962,11 @@ class _CalendarView extends ConsumerWidget {
       ),
     );
 
-    // 卡片**之外**（页面背景上）：选中日的篇目——日期圆片与日历选中格同款，
-    // 建立「下面这些卡 = 上面圈住的那天」的视觉呼应；背景与卡片分开。
-    // 2026-09-29 用户定：篇目从列表行改成**卡片网格**（与其余视图同语言，
-    // 一眼读出标题 / 摘要 / 标签），列表行不直观。
-    final Widget daySection = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Tokens.spaceMd),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              SizedBox(
-                width: 30,
-                height: 30,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    // 「当前项」统一读法：强调色药丸（2026-10-08 全局换装）。
-                    // 2026-11-14 与日历格同改圆角方形，圆形语言从日历退场。
-                    color: AppTheme.selectedPill(scheme),
-                    borderRadius: BorderRadius.circular(Tokens.radiusSm),
-                  ),
-                  child: Center(
-                    child: Text(
-                      '${selected.day}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: Bauhaus.ink(scheme.brightness),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: Tokens.spaceSm),
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: <InlineSpan>[
-                      TextSpan(
-                        text: '${selected.month} 月',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: Bauhaus.ink(scheme.brightness),
-                        ),
-                      ),
-                      TextSpan(
-                        text: '  ·  新建 ${dayNotes.length} 篇',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: Bauhaus.inkMuted(scheme.brightness),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: Tokens.spaceXs),
-          if (dayNotes.isEmpty)
-            Text(
-              '这天没有新建内容',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: Bauhaus.inkMuted(scheme.brightness),
-              ),
-            )
-          else
-            // shrinkWrap：高度收到内容，滚动交给日历页的外层滚动体；左右
-            // 不加内边距——与上方日期圆片对齐。
-            _CardsGrid(
-              items: dayNotes,
-              onOpen: onOpenNote,
-              shrinkWrap: true,
-              padding: const EdgeInsets.symmetric(vertical: Tokens.spaceXs),
-            ),
-        ],
-      ),
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        card,
-        const SizedBox(height: Tokens.spaceMd),
-        daySection,
-      ],
-    );
+    // 📌 2026-11-26（P2）：卡片下方原有一份"选中日篇目**卡片网格**"。
+    // 桌面壳从来不走这里（右格是详情，篇目在 [CalendarListColumn] 的列表里），
+    // 是一段只在"独立挂载 / 测试"时才可见的死路径 ⇒ 删掉，
+    // 让日历在全应用只有**一种**呈现：左列列表。
+    return card;
   }
 
   /// 月份头：`titleLarge` 月份 + 右侧切月 ghost 圆钮（+ 非本月时的「回到今天」）。
@@ -2224,104 +2018,6 @@ class _CalendarView extends ConsumerWidget {
           onTap: () => onPickMonth(DateTime(month.year, month.month + 1)),
         ),
       ],
-    );
-  }
-}
-
-/// 日历卡片底部的「写日记」入口（2026-09-29 用户定）：**只写今天**——
-/// 点选日只管回看，落笔日期永远是今天。全宽一条（发丝分隔之下），静止透明、
-/// hover 叠一档；左侧 PencilPlus +「写日记」，右侧灰字给出今天的日期（含周几）。
-class _DiaryEntryButton extends StatefulWidget {
-  const _DiaryEntryButton({
-    required this.day,
-    required this.onTap,
-    this.compact = false,
-  });
-
-  /// 恒为今天（由日历宿主传入，本地时区零点）。
-  final DateTime day;
-  final VoidCallback onTap;
-
-  /// 240 宽左列专用：藏掉右侧的「11 月 14 日 · 周六」，否则 216 可用宽里
-  /// 一行放不下（实测溢出 27px）。整卡形态仍显示完整日期。
-  final bool compact;
-
-  @override
-  State<_DiaryEntryButton> createState() => _DiaryEntryButtonState();
-}
-
-class _DiaryEntryButtonState extends State<_DiaryEntryButton> {
-  final FocusNode _focus = FocusNode();
-  bool _hover = false;
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final BorderRadius radius = BorderRadius.circular(Tokens.radiusMd);
-    const List<String> weekdays = <String>['一', '二', '三', '四', '五', '六', '日'];
-    return Tooltip(
-      message: '为今天写一篇日记',
-      child: FocusRing(
-        focusNode: _focus,
-        borderRadius: radius,
-        child: Material(
-          color: _hover
-              ? AppTheme.hoverOverlay(theme.brightness)
-              : Colors.transparent,
-          borderRadius: radius,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            focusNode: _focus,
-            borderRadius: radius,
-            hoverColor: Colors.transparent,
-            splashColor: Colors.transparent,
-            highlightColor: Colors.transparent,
-            onHover: (bool v) => setState(() => _hover = v),
-            onTap: widget.onTap,
-            child: SizedBox(
-              height: 36,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.spaceSm),
-                child: Row(
-                  children: <Widget>[
-                    tabler.PencilPlus(
-                      height: Tokens.iconSm,
-                      width: Tokens.iconSm,
-                      strokeWidth: Tokens.iconStroke,
-                      colorFilter: ui.ColorFilter.mode(
-                        Bauhaus.inkMuted(scheme.brightness),
-                        ui.BlendMode.srcIn,
-                      ),
-                    ),
-                    const SizedBox(width: Tokens.spaceSm),
-                    Text(
-                      '写日记',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: Bauhaus.ink(scheme.brightness),
-                      ),
-                    ),
-                    const Spacer(),
-                    if (!widget.compact)
-                      Text(
-                        '${widget.day.month} 月 ${widget.day.day} 日 · 周${weekdays[widget.day.weekday - 1]}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: Bauhaus.inkMuted(scheme.brightness),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
