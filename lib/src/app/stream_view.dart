@@ -315,6 +315,14 @@ class _StreamViewState extends ConsumerState<StreamView> {
                   margin,
                 ),
                 const SizedBox(height: Tokens.spaceXs),
+                // **输入框两种视图都有**（2026-11-26 用户定）：切换视图只换下面
+                // 那一段，页眉与书写区是这一页的固定骨架。
+                // ⚠️ 卡组视图**不自动聚焦**输入框：焦点要留给卡组（方向键翻页）。
+                _pageColumn(
+                  _CaptureBar(onSubmit: _capture, autofocus: false),
+                  margin,
+                ),
+                const SizedBox(height: Tokens.spaceXl),
                 // 卡组自己铺满剩余高度：**整页不滚动**（用户定）。
                 Expanded(
                   child: StreamDeckView(
@@ -850,9 +858,9 @@ class _StreamViewState extends ConsumerState<StreamView> {
   );
 
   /// **翻卡视图**的中央卡（2026-11-25）：与列表卡同一套交互，但——
-  /// 卡内四周大留白（[Tokens.spaceXl]）、正文**居中**、高度随内容且封顶
-  /// [maxHeight]（超长在卡内滚动）。
-  Widget _deckCard(StreamItem item, double maxHeight) => _StreamCard(
+  /// 卡内四周大留白（[Tokens.spaceXl]）、正文**居中**、**卡高恒定**（由
+  /// [StreamDeckView] 给定），内容短时垂直居中、长时卡内滚动。
+  Widget _deckCard(StreamItem item) => _StreamCard(
     key: ValueKey<String>('deck-${item.id}'),
     item: item,
     archived: item.archived,
@@ -862,7 +870,8 @@ class _StreamViewState extends ConsumerState<StreamView> {
     selected: false,
     padding: const EdgeInsets.all(Tokens.spaceXl),
     textAlign: TextAlign.center,
-    maxHeight: maxHeight,
+    scrollBody: true,
+    gradient: true,
   );
 }
 
@@ -936,7 +945,7 @@ class _StreamEmpty extends StatelessWidget {
 /// 原先的"同色新拟态 + 双层柔光"是全站唯一的阴影例外，与「Bauhaus 零投影」
 /// 冲突，本轮去掉：浮起感交给边线与留白，focus 时才把边线换成 primary。
 class _CaptureBar extends ConsumerStatefulWidget {
-  const _CaptureBar({required this.onSubmit});
+  const _CaptureBar({required this.onSubmit, this.autofocus = true});
 
   /// 提交：文本 + 已拷进 app 私有目录的附件（图片/视频）。无附件时只存文本。
   final Future<StreamItem?> Function(
@@ -944,6 +953,11 @@ class _CaptureBar extends ConsumerStatefulWidget {
     List<StreamAttachmentInput> attachments,
   )
   onSubmit;
+
+  /// 挂载即聚焦输入框。列表视图要（进来就能写）；**翻卡视图不要**——那里的
+  /// 焦点归卡组（`←`/`→` 翻页），输入框抢焦点会让方向键变成移光标
+  ///（2026-11-26 实测"键盘翻页失灵"）。
+  final bool autofocus;
 
   @override
   ConsumerState<_CaptureBar> createState() => _CaptureBarState();
@@ -972,9 +986,14 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
     // **进入灵感页即可写**（2026-10-17 用户定）：捕获区是这一页的入口，挂载后
     // 直接把焦点交给它，省掉"先点一下输入框"。放帧末请求，避免与首帧焦点树打架
     // （也保证 `_focus` 已挂上 RenderObject）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
-    });
+    //
+    // 翻卡视图传 [autofocus] = false：那里的焦点归卡组，输入框一抢焦点
+    // `←`/`→` 就变成移光标了（2026-11-26 实测"键盘翻页失灵"）。
+    if (widget.autofocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
   }
 
   @override
@@ -1434,8 +1453,15 @@ class _StreamCard extends ConsumerStatefulWidget {
     this.onToggleSelect,
     this.padding,
     this.textAlign,
-    this.maxHeight,
+    this.scrollBody = false,
+    this.gradient = false,
   });
+
+  /// 卡底是否用**主题色微渐变**（2026-11-26 用户定：只给卡组中央卡）。
+  ///
+  /// 从 `surface` 渐变到"主题色 3.5% 混进 surface"：看得出光从上方来，
+  /// 又不至于变成色块；选中 / 归档态仍走纯色，免得语义色被渐变冲淡。
+  final bool gradient;
 
   /// 卡内留白覆盖（翻卡视图用更大的一档：四周 [Tokens.spaceXl]）。
   /// `null` ⇒ 沿用瀑布墙的 [Tokens.spaceSm]。
@@ -1444,9 +1470,11 @@ class _StreamCard extends ConsumerStatefulWidget {
   /// 正文对齐（翻卡视图居中）。`null` ⇒ 默认左对齐。
   final TextAlign? textAlign;
 
-  /// 卡高上限（翻卡视图传"可用高 − 上下留白"）：超过就在**卡内**滚动。
-  /// `null` ⇒ 不限高（瀑布墙模式，卡随内容长高）。
-  final double? maxHeight;
+  /// 卡片正文**固定高度 + 内部滚动**（翻卡视图用）。
+  ///
+  /// `true` ⇒ 正文区被撑到卡片内高（内容短则**垂直居中**，内容长则从头开始
+  /// 并在卡内滚动）；`false` ⇒ 瀑布墙模式，卡随内容长高（原行为）。
+  final bool scrollBody;
 
   // （等高 `tileHeight` 2026-11-17 撤：用户定"两边各自自适应高度，不要等高"
   //   ——行对齐在矮卡旁留白太多；真瀑布下高度全由内容决定。）
@@ -1729,7 +1757,25 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                     Tokens.spaceSm,
                   ),
               decoration: BoxDecoration(
-                color: bg,
+                color: widget.gradient && !marked && !widget.archived
+                    ? null
+                    : bg,
+                // 主题色微渐变（只有卡组中央卡传 true）：3.5% 的 primary 混进
+                // surface，从上到下淡出。alpha 压得很低 ⇒ 对比度 / 令牌闸门都不受
+                // 影响，也不会像"色块"。
+                gradient: widget.gradient && !marked && !widget.archived
+                    ? LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[
+                          scheme.surface,
+                          Color.alphaBlend(
+                            scheme.primary.withValues(alpha: 0.035),
+                            scheme.surface,
+                          ),
+                        ],
+                      )
+                    : null,
                 borderRadius: BorderRadius.circular(Tokens.radiusMd),
               ),
               // 归档行只读、只在聚焦视图出现；普通卡全文上墙——高度都随
@@ -1871,14 +1917,23 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
     );
   }
 
-  /// 卡内容包一层**按需滚动**（只有翻卡视图传了 [maxHeight] 才有）。
+  /// 卡内容包一层**定高滚动**（只有翻卡视图开 [scrollBody] 才有）。
   ///
-  /// 不滚动时原样返回 ⇒ 瀑布墙的"卡随内容长高"完全不变；翻卡视图里父级有
-  /// 高度上限，`SingleChildScrollView` 会把高度收到 min(内容, 上限)，
-  /// 超出部分在**卡片内部**滚动（外框、底色、圆角都不动）。
+  /// - 关闭（瀑布墙）：原样返回，卡随内容长高，行为一点不变；
+  /// - 开启（翻卡）：正文区被撑到**卡片内高**再居中 ⇒ 内容短时垂直居中、
+  ///   内容长时从顶部开始并在卡内滚动（外框 / 底色 / 圆角都不动）。
   Widget _boundedBody(Widget body) {
-    if (widget.maxHeight == null) return body;
-    return SingleChildScrollView(child: body);
+    if (!widget.scrollBody) return body;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) {
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: c.maxHeight),
+            child: Center(child: body),
+          ),
+        );
+      },
+    );
   }
 
   /// 左侧便签色带包裹：4px 实带（hover 加宽到 6）贴卡片左缘当"色标"。

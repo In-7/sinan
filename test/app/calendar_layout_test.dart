@@ -281,12 +281,23 @@ void main() {
     });
     expect(todayBorder(), findsOneWidget, reason: '今天=选中时也必须画绿描边');
 
-    Text todayText() => tester.widget<Text>(
-      find.descendant(
-        of: find.byType(CalendarListColumn),
-        matching: find.text('${now.day}'),
-      ),
-    );
+    // ⚠️ 不能 `find.text('${now.day}')` 取单条：月历首/尾常带**上月或下月的
+    // 同号日期**（例：2026-11 的格子从 10-26 开始，26 号会出现两次），
+    // 一旦今天恰好是那个号就会 "Too many elements"（2026-11-26 实测）。
+    // 改为在候选里**按今天绿字**筛出那一条，语义不变且与日期无关。
+    Text todayText() {
+      final Iterable<Text> cells = tester.widgetList<Text>(
+        find.descendant(
+          of: find.byType(CalendarListColumn),
+          matching: find.text('${now.day}'),
+        ),
+      );
+      return cells.singleWhere(
+        (Text t) => t.style?.color == todayInk,
+        orElse: () => throw StateError('没有找到今天的绿字格（day=${now.day}）'),
+      );
+    }
+
     expect(todayText().style?.color, todayInk, reason: '今天数字纯绿');
     expect(todayText().style?.fontWeight, FontWeight.w600);
 

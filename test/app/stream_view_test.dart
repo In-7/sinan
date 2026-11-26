@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
@@ -405,8 +406,7 @@ void main() {
     // 但禁止外投影（drop shadow）——"浮起靠边线与留白"不变。
     // 判据：每个 BoxShadow 都必须是 BlurStyle.inner（计数相等）。
     final int shadowCount = RegExp(r'BoxShadow\(').allMatches(src).length;
-    final int innerCount =
-        RegExp(r'BlurStyle\.inner').allMatches(src).length;
+    final int innerCount = RegExp(r'BlurStyle\.inner').allMatches(src).length;
     expect(
       shadowCount,
       innerCount,
@@ -800,9 +800,7 @@ void main() {
     return tester.widget<AppIconButton>(b).onPressed;
   }
 
-  testWidgets('翻卡视图：切过去只剩中央卡 + 两侧箭头，到头各自置灰', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('翻卡视图：切过去只剩中央卡 + 两侧箭头，到头各自置灰', (WidgetTester tester) async {
     final DateTime now = DateTime.now();
     seed('a', '第一条', now);
     seed('b', '第二条', now.subtract(const Duration(minutes: 1)));
@@ -846,9 +844,7 @@ void main() {
     expect(container.read(streamViewModeProvider), StreamViewMode.list);
   });
 
-  testWidgets('翻卡视图：←/→ 键盘翻页（Alt+方向键留给页面历史）', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('翻卡视图：←/→ 键盘翻页（Alt+方向键留给页面历史）', (WidgetTester tester) async {
     final DateTime now = DateTime.now();
     seed('a', '甲', now);
     seed('b', '乙', now.subtract(const Duration(minutes: 1)));
@@ -873,39 +869,171 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('翻卡视图：卡高随内容、上下留白、水平居中（不铺满整屏）', (
-    WidgetTester tester,
-  ) async {
-    seed('a', '短句', DateTime.now());
+  testWidgets('翻卡视图：卡高恒定、宽高居中（内容长短不改变画框）', (WidgetTester tester) async {
+    final DateTime now = DateTime.now();
+    seed('a', '短句', now);
+    seed('b', '很长的一条' * 40, now.subtract(const Duration(minutes: 1)));
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    final Rect shortCard = tester.getRect(
+      find.byKey(const Key('streamDeckCard')),
+    );
+    final Rect deck = tester.getRect(find.byType(StreamDeckView));
+
+    // 画框有上限、不铺满整屏；上下留白相等（垂直居中）。
+    // P2 公式：宽 `min(680, 区宽 × 0.70)`、高 `min(580, 区高 × 0.75)`。
+    // 卡组区高会被输入框吃掉一部分，所以高按公式算而不是写死。
+    expect(shortCard.width, closeTo(680, 1), reason: '宽取上限 680');
+    expect(
+      shortCard.height,
+      closeTo(math.min(580.0, deck.height * 0.75), 1),
+      reason: '高按 P2 公式（受可用高限制）',
+    );
+    expect(
+      (shortCard.top - deck.top) - (deck.bottom - shortCard.bottom),
+      closeTo(0, 1),
+      reason: '卡片垂直居中',
+    );
+    expect(
+      (shortCard.left - deck.left) - (deck.right - shortCard.right),
+      closeTo(0, 1),
+      reason: '卡片水平居中',
+    );
+
+    // 翻到长文本那条：**画框尺寸完全不变**（内容在卡内滚动/居中）。
+    await tester.tap(find.byTooltip('下一条（→）'));
+    await tester.pumpAndSettle();
+    final Rect longCard = tester.getRect(
+      find.byKey(const Key('streamDeckCard')),
+    );
+    expect(longCard.size, shortCard.size, reason: '卡高恒定，内容长短不影响画框');
+  });
+
+  testWidgets('翻卡视图：两侧露边紧贴卡片外缘 + 扇形角度（坐标系/扇形回归）', (WidgetTester tester) async {
+    // 2026-11-25 实报"完全错位"：侧块被放进整宽 Stack，负偏移落到页面左缘、
+    // top 又叠了一次外层偏移。这条闸门盯住"露边必须紧贴卡片"。
+    // 2026-11-26 起侧块改为**扇形**（底部中心轴心旋转），角度也一并钉住。
+    final DateTime now = DateTime.now();
+    seed('a', '最新', now);
+    seed('b', '次新', now.subtract(const Duration(minutes: 1)));
+    seed('c', '更旧', now.subtract(const Duration(minutes: 2)));
     await pumpView(tester);
     await tester.tap(find.byTooltip('切换到翻卡视图'));
     await tester.pumpAndSettle();
 
     final Rect card = tester.getRect(find.byKey(const Key('streamDeckCard')));
-    final Rect deck = tester.getRect(find.byType(StreamDeckView));
+    final Finder block1 = find.byKey(const ValueKey<String>('deck-block-b'));
+    final Finder block2 = find.byKey(const ValueKey<String>('deck-block-c'));
+    // 起点是最新一条 ⇒ 左侧无卡，右侧两层露边。
+    final Rect peek1 = tester.getRect(block1);
+    final Rect peek2 = tester.getRect(block2);
 
-    // 上下留白至少一档（页脚 24）——不再贴满可用高。
-    expect(
-      card.top - deck.top,
-      greaterThanOrEqualTo(Tokens.spaceXl - 1),
-      reason: '卡片上方要留白',
-    );
-    expect(
-      deck.bottom - card.bottom,
-      greaterThanOrEqualTo(Tokens.spaceXl - 1),
-      reason: '卡片下方要留白',
-    );
-    expect(
-      card.height,
-      lessThan(deck.height - Tokens.spaceXl * 2 + 1),
-      reason: '短文本时卡高应随内容收窄，而不是铺满',
-    );
+    // 水平偏移：第 1 层 +8、第 2 层 +16（扇形的主要露出量来自旋转）。
+    expect(peek1.left, closeTo(card.left + 8, 1), reason: '第 1 层水平偏移 = 8');
+    expect(peek1.right, closeTo(card.right + 8, 1), reason: '第 1 层与卡同宽');
+    expect(peek2.left, closeTo(card.left + 16, 1), reason: '第 2 层水平偏移 = 16');
+    // 顶部内缩 4/8（反正被裁掉），**底部反向伸出**同量 ⇒ 底角越过卡下沿露出来。
+    expect(peek1.top, closeTo(card.top + 4, 1), reason: '第 1 层顶部内缩 4');
+    expect(peek1.bottom, closeTo(card.bottom + 4, 1), reason: '第 1 层底部伸出 4');
+    expect(peek2.top, closeTo(card.top + 8, 1), reason: '第 2 层顶部内缩 8');
+    expect(peek2.bottom, closeTo(card.bottom + 8, 1), reason: '第 2 层底部伸出 8');
 
-    // 水平居中（左右留白相等）。
+    // 扇形：第 1 层 3°、第 2 层 6°（轴心在底部中心 ⇒ 顶部露出多于底部）。
+    double angleOf(Finder block) {
+      final Transform t = tester.widget<Transform>(
+        find.descendant(of: block, matching: find.byType(Transform)).first,
+      );
+      return math.atan2(t.transform.storage[1], t.transform.storage[0]);
+    }
+
     expect(
-      (card.left - deck.left) - (deck.right - card.right),
-      closeTo(0, 1),
-      reason: '卡片水平居中',
+      angleOf(block1),
+      closeTo(3 * math.pi / 180, 0.001),
+      reason: '第 1 层 3°',
+    );
+    expect(
+      angleOf(block2),
+      closeTo(6 * math.pi / 180, 0.001),
+      reason: '第 2 层 6°',
+    );
+  });
+
+  testWidgets('翻卡视图：侧卡顶部被裁（去顶角）、底部保留', (WidgetTester tester) async {
+    // 2026-11-26 用户定：扇形只留"下角"，顶部切一条直边，减少抢视线的边角。
+    seed('a', '一条', DateTime.now());
+    seed('b', '二条', DateTime.now().subtract(const Duration(minutes: 1)));
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    final Finder clip = find.byWidgetPredicate(
+      (Widget w) => w is ClipRect && w.clipper is DeckTopCutClipper,
+    );
+    expect(clip, findsOneWidget, reason: '侧卡层必须有顶部裁切');
+
+    final DeckTopCutClipper clipper =
+        tester.widget<ClipRect>(clip).clipper! as DeckTopCutClipper;
+    expect(clipper.top, Tokens.spaceSm, reason: '裁切线 = 卡顶 + 8（避开圆角）');
+    // 水平 / 底部都放宽：露边和底角都在卡片外，不能被一起裁掉。
+    expect(
+      clipper.getClip(const Size(100, 200)),
+      const Rect.fromLTRB(-1000, 8, 1100, 1200),
+      reason: '只裁顶部；左右 + 底部放宽，底角才露得出来',
+    );
+  });
+
+  testWidgets('翻卡视图：中央卡用主题色微渐变，列表卡不加', (WidgetTester tester) async {
+    seed('a', '一条', DateTime.now());
+    await pumpView(tester);
+
+    BoxDecoration cardDecoration() =>
+        tester
+                .widget<AnimatedContainer>(
+                  find
+                      .ancestor(
+                        of: find.text('一条'),
+                        matching: find.byType(AnimatedContainer),
+                      )
+                      .first,
+                )
+                .decoration
+            as BoxDecoration;
+
+    expect(cardDecoration().gradient, isNull, reason: '列表卡是纯色');
+
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    final Gradient? g = cardDecoration().gradient;
+    expect(g, isA<LinearGradient>(), reason: '中央卡用微渐变');
+    expect(
+      (g! as LinearGradient).colors.first,
+      AppTheme.light().colorScheme.surface,
+      reason: '顶部起于 surface',
+    );
+  });
+
+  testWidgets('翻卡视图也保留输入框（切换视图只换下面的列表）', (WidgetTester tester) async {
+    seed('a', '一条', DateTime.now());
+    await pumpView(tester);
+
+    // 列表态：搜索框 + 书写区 = 2 个 TextField。
+    expect(find.byType(TextField), findsNWidgets(2));
+
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byType(TextField),
+      findsNWidgets(2),
+      reason: '卡组态仍有搜索框 + 书写区（页眉与书写区是固定骨架）',
+    );
+    expect(
+      find.byKey(const Key('streamDeckCard')),
+      findsOneWidget,
+      reason: '下面那段换成了卡组',
     );
   });
 }
