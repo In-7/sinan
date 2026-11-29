@@ -5,6 +5,8 @@ import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart'
+    show KeyDownEvent, KeyEvent, LogicalKeyboardKey, TextInputAction;
 import 'package:material_ui/material_ui.dart';
 
 import '../canvas/canvas_thumbnail.dart';
@@ -19,7 +21,6 @@ import '../theme/focus_ring.dart';
 import '../theme/noise_texture.dart';
 import '../theme/tokens.dart';
 import 'note_display.dart';
-import 'note_list_column.dart' show NoteListRow;
 import 'providers.dart';
 import 'search_provider.dart';
 
@@ -257,6 +258,322 @@ final calendarDaysProvider = Provider<Map<DateTime, List<Note>>>((Ref ref) {
 /// 日期归一化键（去时间，本地时区）。日历列与归组都用它。
 DateTime _calDayKey(DateTime d) => DateTime(d.year, d.month, d.day);
 
+// ── 日历左列的分类导航 + 右格结果页（2026-11-28 定稿） ────────────────
+//
+// 保存查询，不是另一套文件夹：不复制笔记、不写入任何字段，只按现有
+// [Note.createdAt] / [tags] 聚合。智能列表（今天/近 7 天/收藏）已按用户要求撤掉；
+// 左列只留月历 + 分类入口，选中日篇目在右格 [CalendarListResults] 看。
+
+/// 日历右格当前显示哪一类结果。选中日默认今天；分组走 [tag]。
+///
+/// 2026-11-29 用户定：**撤掉「未分类」**——它是"其余全部"的派生补集，混在
+/// 「我的分组」那段（本该只放用户建的结构）里语义不纯，也没有独有的操作；
+/// 找没归组的笔记直接在笔记 / 全部列表看即可。
+enum CalendarListKind { tag, day }
+
+/// 列表目标：[tag] 只在 [CalendarListKind.tag] 时有值。
+typedef CalendarListTarget = ({CalendarListKind kind, String? tag});
+
+final calendarListTargetProvider =
+    NotifierProvider<CalendarListTargetNotifier, CalendarListTarget>(
+      CalendarListTargetNotifier.new,
+    );
+
+/// 默认就是选中日（今天是默认选中日），所以右格打开仍是「今天的日记」。
+class CalendarListTargetNotifier extends Notifier<CalendarListTarget> {
+  @override
+  CalendarListTarget build() => (kind: CalendarListKind.day, tag: null);
+
+  void selectTag(String tag) => state = (kind: CalendarListKind.tag, tag: tag);
+  void selectDay() => state = (kind: CalendarListKind.day, tag: null);
+}
+
+/// 点日期 / 切月 / 回到今天：右格跟着选中日走（已在列表页则 goHome 无操作）。
+void _syncCalendarListToSelection(WidgetRef ref) {
+  ref.read(calendarListTargetProvider.notifier).selectDay();
+  ref.read(locateProvider.notifier).goHome();
+}
+
+/// 一个标签的聚合结果。[lastUsed] = 该标签下最新的 `revisedAt`。
+class CalendarTagStat {
+  const CalendarTagStat({
+    required this.tag,
+    required this.count,
+    required this.lastUsed,
+  });
+
+  final String tag;
+  final int count;
+  final DateTime lastUsed;
+}
+
+/// 左列「我的分组 / 标签」两段的快照。
+///
+/// 两段是**不同的东西**（2026-11-28 用户定，按行业惯例）：
+/// - **分组** = 结构（这篇属于哪里）：固定内置三项 + 用户用「+」建的，0 篇也留；
+/// - **标签** = 正交元数据（这篇还跟什么有关）：笔记上真正用过的自由标签，
+///   多归属、用过才有；**同名时让位给分组**（同一个词不在两段各露一次）。
+///
+/// 没有「未分类」一项（2026-11-29 用户定）：它是派生补集，不是结构。
+class CalendarListSummary {
+  const CalendarListSummary({required this.groups, required this.tags});
+
+  /// 分组：内置三项（固定顺序，工作 → 生活 → 阅读）+ 用户自建的分组。
+  final List<CalendarTagStat> groups;
+
+  /// 自由标签（不含同名分组），按「最近使用 → 条数 → 名称」排；
+  /// 超过 10 条收进「查看全部」。
+  final List<CalendarTagStat> tags;
+}
+
+class _MutableTagStat {
+  _MutableTagStat(this.tag);
+
+  final String tag;
+  int count = 0;
+  DateTime lastUsed = DateTime.fromMicrosecondsSinceEpoch(0);
+}
+
+/// 「最近使用 → 条数 → 名称」：分组与标签共用一套排序口径。
+int _calendarStatOrder(CalendarTagStat a, CalendarTagStat b) {
+  final int byRecent = b.lastUsed.compareTo(a.lastUsed);
+  if (byRecent != 0) return byRecent;
+  final int byCount = b.count.compareTo(a.count);
+  if (byCount != 0) return byCount;
+  return a.tag.toLowerCase().compareTo(b.tag.toLowerCase());
+}
+
+/// 一次扫全表算出「分组 + 标签」两池。
+///
+/// 分组名单 = 内置三项 + [customCategoriesProvider]（用户用「+」建的分组）；
+/// 标签 = 笔记上真正用过的 [Note.tags]。⚠️ 两者物理上共用命名空间
+/// （分组名就是标签名，笔记打了同名标签即算进该分组），但**界面分两段**，
+/// 同名的归分组、不再在标签段重复露一次。
+final calendarListSummaryProvider = Provider<CalendarListSummary>((Ref ref) {
+  final List<Note> all = ref.watch(notesProvider).value ?? const <Note>[];
+  final List<String> created = ref.watch(customCategoriesProvider);
+  final Map<String, _MutableTagStat> byTag = <String, _MutableTagStat>{};
+
+  // 分组名先算出来：标签段要把同名的让给分组（一个词只在一段露一次）。
+  final Set<String> groupNames = <String>{
+    ...kCalendarBuiltInCategories,
+    ...created,
+  };
+
+  for (final Note n in all) {
+    for (final String tag in n.tags) {
+      final _MutableTagStat stat = byTag.putIfAbsent(
+        tag,
+        () => _MutableTagStat(tag),
+      );
+      stat.count++;
+      if (n.revisedAt.isAfter(stat.lastUsed)) stat.lastUsed = n.revisedAt;
+    }
+  }
+
+  DateTime lastUsedOf(String tag) =>
+      byTag[tag]?.lastUsed ?? DateTime.fromMicrosecondsSinceEpoch(0);
+  int countOf(String tag) => byTag[tag]?.count ?? 0;
+
+  // 内置三项固定在最前（工作 → 生活 → 阅读），用户建的分组按同一套排序跟在后面。
+  final List<CalendarTagStat> builtinGroups = <CalendarTagStat>[
+    for (final String tag in kCalendarBuiltInCategories)
+      CalendarTagStat(tag: tag, count: countOf(tag), lastUsed: lastUsedOf(tag)),
+  ];
+  final List<CalendarTagStat> userGroups = <CalendarTagStat>[
+    for (final String tag in created)
+      if (!kCalendarBuiltInCategories.contains(tag))
+        CalendarTagStat(
+          tag: tag,
+          count: countOf(tag),
+          lastUsed: lastUsedOf(tag),
+        ),
+  ]..sort(_calendarStatOrder);
+  final List<CalendarTagStat> groups = <CalendarTagStat>[
+    ...builtinGroups,
+    ...userGroups,
+  ];
+
+  final List<CalendarTagStat> tags = <CalendarTagStat>[
+    for (final MapEntry<String, _MutableTagStat> e in byTag.entries)
+      if (!groupNames.contains(e.key))
+        CalendarTagStat(
+          tag: e.value.tag,
+          count: e.value.count,
+          lastUsed: e.value.lastUsed,
+        ),
+  ]..sort(_calendarStatOrder);
+
+  return CalendarListSummary(groups: groups, tags: tags);
+});
+
+/// 当前结果页的篇目。选中日按 `createdAt`，分类按 `revisedAt`。
+final calendarListNotesProvider = Provider<List<Note>>((Ref ref) {
+  final List<Note> all = ref.watch(notesProvider).value ?? const <Note>[];
+  final CalendarListTarget target = ref.watch(calendarListTargetProvider);
+  final DateTime selected = ref.watch(calendarSelectionProvider).selected;
+
+  late final List<Note> scoped;
+  switch (target.kind) {
+    case CalendarListKind.tag:
+      scoped = all.where((Note n) => n.tags.contains(target.tag)).toList()
+        ..sort((Note a, Note b) => b.revisedAt.compareTo(a.revisedAt));
+    case CalendarListKind.day:
+      scoped =
+          all
+              .where(
+                (Note n) => _calDayKey(n.createdAt) == _calDayKey(selected),
+              )
+              .toList()
+            ..sort((Note a, Note b) => b.createdAt.compareTo(a.createdAt));
+  }
+  return scoped;
+});
+
+/// 结果页标题 / 详情面包屑共用。选中日就是今天时显示「今天」。
+final calendarListTitleProvider = Provider<String>((Ref ref) {
+  final CalendarListTarget target = ref.watch(calendarListTargetProvider);
+  final DateTime selected = ref.watch(calendarSelectionProvider).selected;
+  return switch (target.kind) {
+    CalendarListKind.tag => target.tag ?? '分类',
+    CalendarListKind.day =>
+      _calDayKey(selected) == _calDayKey(DateTime.now())
+          ? '今天'
+          : '${selected.month}月${selected.day}日',
+  };
+});
+
+/// 右格结果页的空态文案。
+String calendarListEmptyText(CalendarListTarget target) =>
+    switch (target.kind) {
+      CalendarListKind.day => '这天没有新建内容',
+      CalendarListKind.tag => '这里还没有内容',
+    };
+
+/// **日历右格的结果页**（2026-11-28 用户定）：左列纯导航，结果到右侧整格看。
+///
+/// 复用主页卡片网格 [_CardsGrid]——右格宽度下自动排 2–3 列，卡片比左列行宽
+/// 得多，画布也能完整展示鸟瞰。只读：不传 `onUnfavorite`，卡片点开仍走
+/// [locateProvider] 这条唯一跳转通道。
+class CalendarListResults extends ConsumerWidget {
+  const CalendarListResults({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ThemeData theme = Theme.of(context);
+    final Brightness b = theme.colorScheme.brightness;
+    final String title = ref.watch(calendarListTitleProvider);
+    final List<Note> items = ref.watch(calendarListNotesProvider);
+    final CalendarListTarget target = ref.watch(calendarListTargetProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.spaceLg,
+            Tokens.spaceMd,
+            Tokens.spaceLg,
+            Tokens.spaceSm,
+          ),
+          child: Row(
+            children: <Widget>[
+              Text(
+                title,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: Bauhaus.ink(b),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${items.length} 篇',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: Bauhaus.inkMuted(b),
+                ),
+              ),
+              const SizedBox(width: Tokens.spaceSm),
+              Text(
+                '只读',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: Bauhaus.inkMuted(b),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Container(height: 1, color: Bauhaus.dividerSoft(b)),
+        Expanded(
+          child: items.isEmpty
+              ? Align(
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      Tokens.spaceLg,
+                      Tokens.spaceMd,
+                      Tokens.spaceLg,
+                      Tokens.spaceLg,
+                    ),
+                    child: Text(
+                      calendarListEmptyText(target),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: Bauhaus.inkMuted(b),
+                      ),
+                    ),
+                  ),
+                )
+              : _CardsGrid(
+                  items: items,
+                  onOpen: (Note n) =>
+                      ref.read(locateProvider.notifier).locate(noteId: n.id),
+                  // 2026-11-28 用户定：右格是只读结果页，1.5px 墨边在整排卡片上太重。
+                  // 只在这里关边框，主页 / 搜索结果仍用默认实卡。
+                  showCardBorder: false,
+                  // 2026-11-29：**取消归组**的入口。只有停在某个分组上才有"移出"
+                  // 可做（当天视图没有可移的东西）；内容仍只读，动的是标签。
+                  onContextMenu: target.kind == CalendarListKind.tag
+                      ? (Offset p, Note n) => _showCardMenu(context, ref, p, n)
+                      : null,
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 卡片右键：把这篇移出**当前分组**。
+  ///
+  /// 日历右格是只读页 ⇒ 只给这一条**结构**动作（内容、标题、正文一个字都不写）。
+  /// 菜单锚在指针处（零尺寸矩形，全仓 `showMenu` 同一口径）。
+  Future<void> _showCardMenu(
+    BuildContext context,
+    WidgetRef ref,
+    Offset globalPos,
+    Note note,
+  ) async {
+    final CalendarListTarget target = ref.read(calendarListTargetProvider);
+    final String? name = target.kind == CalendarListKind.tag ? target.tag : null;
+    if (name == null) return;
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final Offset local = overlay.globalToLocal(globalPos);
+    final String? action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(local.dx, local.dy, 0, 0),
+        Offset.zero & overlay.size,
+      ),
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: 'remove',
+          child: Text('移出「$name」'),
+        ),
+      ],
+    );
+    if (action != 'remove' || !context.mounted) return;
+    await ref.read(notesProvider.notifier).removeNoteGroup(note.id, name);
+  }
+}
+
 /// [homeItemsProvider] 的入参（record：结构相等即命中缓存）。
 ///
 /// 2026-11-09 撤掉 `kind`：形态由 [HomeView.notes] / [HomeView.canvas]
@@ -416,7 +733,7 @@ final canvasThumbnailProvider = FutureProvider.autoDispose
 ///
 /// **骨架与 [NoteListColumn] 同构**（2026-11-14 用户定）：① 工具行留 36 高
 /// 给悬浮折叠钮让位 ② 标题行（「M月D日」+ 回到今天 + 切月）与「笔记 12」同位
-/// ③ 发丝 ④ 内容区（月份网格 + 12 留白 + 选中日篇目）。
+/// ③ 发丝 ④ 内容区（月份网格 + 24 留白 + 我的分类）。
 /// 📌 **整列同底**（2026-11-16 用户定，回退 11-14 的「内容区另铺 surface」）：
 /// 颜色与标题头统一，左列读作一张卡；不再卡中卡挤窄 7 列。
 /// padding 12 ⇒ 216 可用宽，每格 ≈30.9。
@@ -429,11 +746,10 @@ class CalendarListColumn extends ConsumerWidget {
     final ColorScheme scheme = theme.colorScheme;
     final CalendarSelection sel = ref.watch(calendarSelectionProvider);
     final Map<DateTime, List<Note>> byDay = ref.watch(calendarDaysProvider);
-    final List<Note> dayNotes =
-        byDay[_calDayKey(sel.selected)] ?? const <Note>[];
+    // 下半区分类的目标与月历选择分离：点日期 / 切月才把目标同步回选中日，
+    // 点分类则停在日历页内，由右格 [CalendarListResults] 显示结果。
+    ref.watch(calendarListTargetProvider);
     final DateTime today = _calDayKey(DateTime.now());
-    // 行高亮跟着"真正打开的那篇"（右格详情），与笔记列表同口径。
-    final String? selectedId = ref.watch(selectedNoteIdProvider);
 
     final DateTime first = DateTime(sel.month.year, sel.month.month);
     final int daysInMonth = DateTime(
@@ -460,8 +776,10 @@ class CalendarListColumn extends ConsumerWidget {
               isSelected: d == _calDayKey(sel.selected),
               hasEntry: inMonth && (byDay[_calDayKey(d)]?.isNotEmpty ?? false),
               onTap: inMonth
-                  ? () =>
-                        ref.read(calendarSelectionProvider.notifier).pickDay(d)
+                  ? () {
+                      ref.read(calendarSelectionProvider.notifier).pickDay(d);
+                      _syncCalendarListToSelection(ref);
+                    }
                   : null,
             ),
           ),
@@ -546,47 +864,767 @@ class CalendarListColumn extends ConsumerWidget {
                     ),
                   ),
                 ),
-                // ⑤ 日期 ↔ 篇目**留白 12**（2026-11-14 用户定）：不加发丝、
-                //    也不放「新建 N 篇」小标题——列表本身就是确数，用户不需要
-                //    再读一遍数字。只用空白把两段分开。
-                //
-                // 📌 2026-11-26：这里原本还有「写日记」入口（发丝 + 按钮）；
-                //    日历页改为**只读**（用户定"暂时先只阅读和看"），整块撤掉。
-                const SizedBox(height: Tokens.spaceMd),
-                // ⑥ 选中日篇目：从右格搬进左列，外观与笔记列表行一致。
-                //    笔记 / 画布混排，点开走唯一跳转通道。
-                Expanded(
-                  child: dayNotes.isEmpty
-                      ? Align(
-                          alignment: Alignment.topLeft,
-                          child: Text(
-                            '这天没有新建内容',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: Bauhaus.inkMuted(theme.brightness),
-                            ),
-                          ),
-                        )
-                      // 直接复用笔记列表的公共行 [NoteListRow]：列宽同为 216 可用，
-                      // 画布行因此自动带上 72px 鸟瞰（与画布页列表一致）。
-                      // **只读**：不传删除 / 收藏 ⇒ 无「···」、右键不弹；
-                      // 不传 onNavigate ⇒ 方向键不接管。
-                      : ListView.builder(
-                          itemCount: dayNotes.length,
-                          itemBuilder: (BuildContext _, int i) => NoteListRow(
-                            key: ValueKey<String>(dayNotes[i].id),
-                            note: dayNotes[i],
-                            selected: dayNotes[i].id == selectedId,
-                            onOpen: () => ref
-                                .read(locateProvider.notifier)
-                                .locate(noteId: dayNotes[i].id),
-                          ),
-                        ),
-                ),
+                // ⑤ 日式区域留白（2026-11-28 用户定）：月历与分类区之间
+                //    留 24px 纯空白，给两个功能区呼吸；它不是日记内容位，
+                //    选中日篇目在右格 [CalendarListResults] 看。
+                const SizedBox(height: Tokens.spaceXl),
+                // ⑥ 我的分类：只做导航（名称 + 条数），不写笔记、不贴结果。
+                const Expanded(child: _CalendarLists()),
               ],
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 日历左列下半区（2026-11-28）：**「我的分组」+「标签」**两段，纯导航。
+///
+/// 智能列表已按用户要求撤掉。现在按行业惯例把两件事分开（用户 2026-11-28
+/// 追问「标签和分组应该不一样吧」）：
+/// - **我的分组** = 结构（这篇属于哪里）：工作 / 生活 / 阅读（内置三项，
+///   0 篇也露）+ 用户用「+」建的分组（0 篇也留）；
+/// - **标签** = 正交元数据（这篇还跟什么有关）：笔记上真正用过的自由标签，
+///   一个都没有时整段不露。
+///
+/// 两者物理上共用命名空间（分组名就是标签名），但**界面上同名归分组**，
+/// 不在标签段重复露一次。点行切 [calendarListTargetProvider]，右格
+/// [CalendarListResults] 显示结果。
+///
+/// 形态不同（2026-11-28 用户二次定稿）：**分组是一行一个的列表**（行名 + 篇数，
+/// 子行比分区标题缩进一档、行间留白）；**标签是一团标签云**——标题下面一排排
+/// 小标签铺满宽度、只留间距，见 [_TagChip]。
+class _CalendarLists extends ConsumerStatefulWidget {
+  const _CalendarLists();
+
+  @override
+  ConsumerState<_CalendarLists> createState() => _CalendarListsState();
+}
+
+class _CalendarListsState extends ConsumerState<_CalendarLists> {
+  // 两个分区各自可折叠（2026-11-28 用户定）；子项是叶子，不再各带箭头。
+  bool _groupsExpanded = true;
+  bool _tagsExpanded = true;
+  bool _showAllTags = false;
+
+  // 「+」新建分组：就地一行输入框，不弹窗（2026-11-28 用户定「简单且直接」）。
+  bool _creating = false;
+  final TextEditingController _newCategory = TextEditingController();
+  final FocusNode _newCategoryFocus = FocusNode();
+
+  static const int _kVisibleTags = 10;
+
+  /// 子行文字左缘 = 缩进 12 + 原箭头 10 + 间隙 4。
+  /// 子行不再画折叠箭头，但这 14px 留作纯缩进 ⇒ 标签位置不因去箭头而左移，
+  /// 相对分区标题仍右移一档（8px）。
+  static const double _kChildTextInset =
+      Tokens.spaceMd + Tokens.iconXxs + Tokens.spaceXs;
+
+  @override
+  void dispose() {
+    _newCategory.dispose();
+    _newCategoryFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final WidgetRef ref = this.ref;
+    final CalendarListSummary summary = ref.watch(calendarListSummaryProvider);
+    final CalendarListTarget target = ref.watch(calendarListTargetProvider);
+    // 自建分组的名单（内置三项不在里面）——只有它们能右键删除。
+    final Set<String> custom = ref.watch(customCategoriesProvider).toSet();
+
+    return ListView(
+      padding: const EdgeInsets.only(bottom: Tokens.spaceMd),
+      children: <Widget>[
+        // ① 我的分组：结构（这篇属于哪里）——固定内置三项 + 「+」建的分组。
+        _section(
+          rowKey: const ValueKey<String>('calendar_section_groups'),
+          title: '我的分组',
+          expanded: _groupsExpanded,
+          onToggle: () => setState(() => _groupsExpanded = !_groupsExpanded),
+          onAdd: _openCreate,
+          children: <Widget>[
+            if (_creating) _newCategoryField(),
+            ..._groupRows(summary: summary, target: target, custom: custom),
+          ],
+        ),
+        // ② 标签：正交元数据（这篇还跟什么有关）——笔记上真正用过的标签；
+        //    一个都没有时整段不露（与顶栏漏斗菜单里的标签段同口径）。
+        if (summary.tags.isNotEmpty)
+          _section(
+            rowKey: const ValueKey<String>('calendar_section_tags'),
+            title: '标签',
+            expanded: _tagsExpanded,
+            onToggle: () => setState(() => _tagsExpanded = !_tagsExpanded),
+            children: _tagRows(summary: summary, target: target),
+          ),
+      ],
+    );
+  }
+
+  /// 「我的分组」段：内置三项 + 用户自建的分组。
+  ///
+  /// [custom] = 用户自建的名单：**只有它们可以右键删除**（内置三项是常量，
+  /// 没有可删的东西）。
+  List<Widget> _groupRows({
+    required CalendarListSummary summary,
+    required CalendarListTarget target,
+    required Set<String> custom,
+  }) {
+    final List<Widget> out = <Widget>[];
+    final CalendarListTargetNotifier notifier = ref.read(
+      calendarListTargetProvider.notifier,
+    );
+
+    for (final CalendarTagStat stat in summary.groups) {
+      final bool active =
+          target.kind == CalendarListKind.tag && target.tag == stat.tag;
+      final bool empty = stat.count == 0;
+      final bool deletable = custom.contains(stat.tag);
+      out.add(
+        _row(
+          rowKey: ValueKey<String>('calendar_list_group_${stat.tag}'),
+          label: '#${stat.tag}',
+          count: stat.count,
+          // 0 篇的分组一律淡墨 + 0（内置项与用户自建的空分组同口径），
+          // 仍可点进空态；名字一旦被用作标签，篇数自然长出来。
+          trailing: empty
+              ? '0'
+              : '${stat.count} · ${_shortDate(stat.lastUsed)}',
+          muted: empty,
+          active: active,
+          expandedState: active,
+          onTap: () => _openTag(notifier, stat.tag),
+          // 自建分组：右键弹「删除分组」。内置三项没有可删的东西。
+          onSecondaryTapDown: deletable
+              ? (Offset globalPos) => _showGroupMenu(globalPos, stat.tag)
+              : null,
+        ),
+      );
+      out.add(const SizedBox(height: Tokens.spaceXs));
+    }
+    return out;
+  }
+
+  /// 「标签」段：笔记上真正用过的自由标签（同名分组的不再重复露）。
+  List<Widget> _tagRows({
+    required CalendarListSummary summary,
+    required CalendarListTarget target,
+  }) {
+    final List<Widget> out = <Widget>[];
+    final CalendarListTargetNotifier notifier = ref.read(
+      calendarListTargetProvider.notifier,
+    );
+
+    final Iterable<CalendarTagStat> visible = _showAllTags
+        ? summary.tags
+        : summary.tags.take(_kVisibleTags);
+    final Brightness b = Theme.of(context).colorScheme.brightness;
+
+    // 标签段是**标签云**（2026-11-28 用户二次定稿：「整个标签标题下面都是小标签，
+    // 占满空间的那种，每个标签中间加点空白」）——不是一行一个的列表：
+    // `Wrap` 让短标签在同一排横向铺满、放不下才换行，标签之间只留间距。
+    // 左缘**不缩进**（2026-11-28 用户三次定稿）：与分区标题的折叠箭头同一左缘
+    // ——箭头 = 标题行内距 [Tokens.spaceXs]，所以这里也只给 spaceXs；
+    // 缩进 [_kChildTextInset] 只留给「我的分组」那种一行一个的结构行。
+    out.add(
+      Padding(
+        padding: const EdgeInsetsDirectional.only(
+          start: Tokens.spaceXs,
+          end: Tokens.spaceXs,
+        ),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            return Wrap(
+              spacing: Tokens.spaceSm,
+              runSpacing: Tokens.spaceSm,
+              children: <Widget>[
+                for (final CalendarTagStat stat in visible)
+                  _TagChip(
+                    chipKey: ValueKey<String>('calendar_list_tag_${stat.tag}'),
+                    label: '#${stat.tag}',
+                    count: stat.count,
+                    // 标签给自己的一枚原色（按名字稳定散列，见 [_tagAccent]）。
+                    accent: _tagAccent(b, stat.tag),
+                    active:
+                        target.kind == CalendarListKind.tag &&
+                        target.tag == stat.tag,
+                    // 极长的标签也只在可用宽内截断，不撑破 240 列。
+                    maxWidth: constraints.maxWidth,
+                    onTap: () => _openTag(notifier, stat.tag),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    if (summary.tags.length > _kVisibleTags) {
+      out.add(
+        _actionRow(
+          rowKey: const ValueKey<String>('calendar_list_show_all_tags'),
+          label: _showAllTags ? '收起' : '查看全部',
+          onTap: () => setState(() => _showAllTags = !_showAllTags),
+        ),
+      );
+    }
+    return out;
+  }
+
+  Widget _section({
+    required Key rowKey,
+    required String title,
+    required bool expanded,
+    required VoidCallback onToggle,
+    required List<Widget> children,
+    VoidCallback? onAdd,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // 分区标题**自己**带折叠箭头：它是唯一可折叠的一层（子行是叶子）。
+        // 悬浮时最右侧另露出一枚「+」（新建分组）。
+        _CalendarSectionHeader(
+          rowKey: rowKey,
+          title: title,
+          expanded: expanded,
+          onToggle: onToggle,
+          onAdd: onAdd,
+        ),
+        // 分组标题与首行之间留一档呼吸，标题不贴着条目。
+        const SizedBox(height: Tokens.spaceXs),
+        if (expanded) ...children,
+        // 分组结束留白：日式区域节奏，收尾不贴下一段。
+        const SizedBox(height: Tokens.spaceMd),
+      ],
+    );
+  }
+
+  Widget _row({
+    required Key rowKey,
+    required String label,
+    required int count,
+    required bool active,
+    required bool expandedState,
+    required VoidCallback onTap,
+    String? trailing,
+    bool muted = false,
+
+    /// 右键（次键）回调，锚点是光标全局坐标。null = 这一行没有右键菜单
+    /// （内置分组 / 标签云里的标签都没有可删的东西）。
+    void Function(Offset globalPos)? onSecondaryTapDown,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    final Brightness b = theme.colorScheme.brightness;
+    final Color ink = muted ? Bauhaus.inkMuted(b) : Bauhaus.ink(b);
+    final Color surface = active
+        ? AppTheme.navSelectedTint(theme.colorScheme.onSurface)
+        : Colors.transparent;
+
+    Widget body = DecoratedBox(
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(Tokens.radiusXxs),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          hoverColor: AppTheme.hoverOverlay(b),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              // 子行文字沿用原「缩进 + 箭头位」：箭头去掉后仍比分区标题右移一档。
+              horizontal: _kChildTextInset,
+              vertical: Tokens.spaceSm,
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: ink,
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
+                ),
+                Text(
+                  trailing ?? '$count',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Bauhaus.inkMuted(b),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 右键只加一枚**次键**识别器：主键手势仍归里面的 InkWell（两者在竞技场里
+    // 按按键分开裁决，不会互抢——流视图的卡片行也是这套写法）。
+    if (onSecondaryTapDown != null) {
+      final void Function(Offset) onMenu = onSecondaryTapDown;
+      body = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapDown: (TapDownDetails details) =>
+            onMenu(details.globalPosition),
+        child: body,
+      );
+    }
+
+    return Semantics(
+      key: rowKey,
+      button: true,
+      expanded: expandedState,
+      selected: active,
+      child: body,
+    );
+  }
+
+  Widget _actionRow({
+    required Key rowKey,
+    required String label,
+    required VoidCallback onTap,
+    bool expanded = false,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    final Brightness b = theme.colorScheme.brightness;
+    return Semantics(
+      key: rowKey,
+      button: true,
+      expanded: expanded,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          hoverColor: AppTheme.hoverOverlay(b),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              // 与上方的标签云同一左缘（都从折叠箭头那一列起，2026-11-28 定）。
+              horizontal: Tokens.spaceXs,
+              vertical: Tokens.spaceXs,
+            ),
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: Bauhaus.inkMuted(b),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 点分类入口：设目标 + 回右格结果页（在编辑器里点会先记入历史再退出）。
+  void _openTag(CalendarListTargetNotifier notifier, String tag) {
+    notifier.selectTag(tag);
+    ref.read(locateProvider.notifier).goHome();
+  }
+
+  /// 自建分组的右键菜单（2026-11-28 用户定）：锚在光标处，只有一个动作——
+  /// 「删除分组」；点了之后**再弹一次确认**（2026-11-28 用户定：删除一律二次确认）。
+  ///
+  /// 删除 = 把这枚名字从自建名单里去掉，**不动笔记上的标签**：分组只是"结构"
+  /// 的一个入口，笔记的 `#tag` 还在 ⇒ 名字会落到「标签」段继续可用（不会丢
+  /// 内容、也不给用户一个"删了就丢篇"的恐惧）。要真把标签也去掉，去编辑器
+  /// 的标签面板里摘。
+  Future<void> _showGroupMenu(Offset globalPos, String name) async {
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final Offset local = overlay.globalToLocal(globalPos);
+    final RelativeRect position = RelativeRect.fromRect(
+      Rect.fromLTWH(local.dx, local.dy, 0, 0),
+      Offset.zero & overlay.size,
+    );
+    final String? action = await showMenu<String>(
+      context: context,
+      position: position,
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: 'delete',
+          // 红 = 全站删除语义（与流视图卡片菜单同口径）。
+          child: Text(
+            '删除分组',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      ],
+    );
+    if (!mounted || action != 'delete') return;
+
+    // 二次确认（与画布批量删除同一个 `showDialog` + `AlertDialog` 口径）：
+    // 文案写清"只删结构、不动笔记上的标签"，避免用户以为会丢内容。
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('删除分组'),
+        content: Text('把「$name」从分组里移除？笔记上的标签不受影响，这个名字仍会留在「标签」里。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
+    ref.read(customCategoriesProvider.notifier).remove(name);
+    final CalendarListTarget target = ref.read(calendarListTargetProvider);
+    if (target.kind == CalendarListKind.tag && target.tag == name) {
+      // 删掉的正是右格的目标 ⇒ 退回当天，别停在已经不存在的分组上。
+      ref.read(calendarListTargetProvider.notifier).selectDay();
+    }
+  }
+
+  /// 「+」：就地展开新建分组的输入框（不弹窗——用户要的是「简单且直接」）。
+  void _openCreate() {
+    setState(() => _creating = true);
+    // 帧末才拿得到焦点：输入框是刚插进树的，当帧 requestFocus 不保证生效。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _newCategoryFocus.requestFocus();
+    });
+  }
+
+  void _closeCreate() {
+    _newCategory.clear();
+    setState(() => _creating = false);
+  }
+
+  /// 回车建组。空名 / 重复 / 内置名 ⇒ 留在输入框里让用户改（不静默吞掉）。
+  void _submitCategory(String value) {
+    if (!ref.read(customCategoriesProvider.notifier).add(value)) return;
+    _newCategory.clear();
+    setState(() => _creating = false);
+  }
+
+  /// 新建分组的输入行：紧跟在「我的分组」标题下面，回车确认、Esc 取消、
+  /// **没写字时点外部自动收起**（2026-11-28 用户报「点了不输入、点外面不关」）。
+  Widget _newCategoryField() {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        _kChildTextInset,
+        0,
+        Tokens.spaceXs,
+        Tokens.spaceXs,
+      ),
+      child: Focus(
+        onKeyEvent: (FocusNode node, KeyEvent event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            _closeCreate();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TextField(
+          controller: _newCategory,
+          focusNode: _newCategoryFocus,
+          autofocus: true,
+          style: theme.textTheme.bodyMedium,
+          textInputAction: TextInputAction.done,
+          onSubmitted: _submitCategory,
+          // 点外部：**只有空着才收起**。已经打了字就留在原地（只是失焦）——
+          // 分组没有删除入口，误点外部就顺手提交会留下删不掉的垃圾分组；
+          // 要落盘仍按回车，要丢弃按 Esc。
+          onTapOutside: (_) {
+            if (_newCategory.text.trim().isEmpty) _closeCreate();
+          },
+          decoration: const InputDecoration(
+            isDense: true,
+            hintText: '新分组名称，回车确认',
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 标签行尾的「最近使用」紧凑档：今天 / 昨天 / M/d。
+  String _shortDate(DateTime d) {
+    final DateTime today = _calDayKey(DateTime.now());
+    final DateTime yesterday = today.subtract(const Duration(days: 1));
+    if (_calDayKey(d) == today) return '今天';
+    if (_calDayKey(d) == yesterday) return '昨天';
+    return '${d.month}/${d.day}';
+  }
+
+  /// 标签 → 三枚包豪斯原色之一（蓝 / 绿 / 黄）。
+  ///
+  /// **按名字稳定散列**，不落库：同一标签每次进来同色、重启也同色，删掉再建
+  /// 仍同色 ⇒ 颜色是"这个名字的记号"，不需要存储，也不会出现"迁移后全文变色"。
+  ///
+  /// 红**不进调色板**：全站它只有删除 / 错误的语义，拿它标标签会误读。
+  /// 三色只作**淡染底色**（小标签里见 [_TagChip]），文字始终是墨色 ⇒ 明暗两套
+  /// 主题下对比都够，不需要为每枚色单独配字色。
+  Color _tagAccent(Brightness b, String tag) {
+    int h = 0;
+    for (int i = 0; i < tag.length; i++) {
+      h = (h * 31 + tag.codeUnitAt(i)) & 0x7fffffff;
+    }
+    return switch (h % 3) {
+      0 => Bauhaus.blue(b),
+      1 => Bauhaus.green(b),
+      _ => Bauhaus.yellow(b),
+    };
+  }
+}
+
+/// 「标签」段里的一枚**小标签**（2026-11-28 用户二次定稿：标签段是标签云，
+/// 不再是"一行一个"）。
+///
+/// 形状契约：
+/// · **宽窄跟着名字走**——只包住 `#名字` + 篇数 + 两侧内距；同排由 `Wrap` 铺满，
+///   放不下才换行，标签之间只留间距。
+/// · 底色是原色的**淡染**（亮 20% / 暗 30%，暗端多给是近黑上的感知补偿，
+///   见 [AppTheme.quoteTint] 的同一教训）；文字始终墨色 ⇒ 明暗两套对比都够，
+///   不必为每枚色单独配字色。篇数是同一枚标签里的**次级记号**（淡墨小字）。
+/// · 选中只在**描边**上加（1.5px 墨）：标签保留自己的色，不换成中性块；
+///   未选中时描边透明且宽度相同 ⇒ 选中 / 不选中尺寸不变，不会跳。
+/// · 极长的名字在 `maxWidth`（= 当前可用宽）内截断，绝不撑破 240 列。
+class _TagChip extends StatelessWidget {
+  const _TagChip({
+    required this.chipKey,
+    required this.label,
+    required this.count,
+    required this.accent,
+    required this.active,
+    required this.maxWidth,
+    required this.onTap,
+  });
+
+  final Key chipKey;
+  final String label;
+  final int count;
+  final Color accent;
+  final bool active;
+  final double maxWidth;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Brightness b = theme.colorScheme.brightness;
+    final BorderRadius radius = BorderRadius.circular(Tokens.radiusLg);
+    return Semantics(
+      key: chipKey,
+      button: true,
+      selected: active,
+      child: Material(
+        // 底色放在 Material 上（不是外包一层 Container）：InkWell 的 hover
+        // 叠在它**上面**，悬浮时标签会亮一档，且水波被圆角裁住。
+        color: accent.withValues(alpha: b == Brightness.light ? 0.20 : 0.30),
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+            color: active ? Bauhaus.ink(b) : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: AppTheme.hoverOverlay(b),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.spaceSm,
+                vertical: Tokens.spaceXs,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                textBaseline: TextBaseline.alphabetic,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: Bauhaus.ink(b),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: Tokens.spaceXs),
+                  Text(
+                    '$count',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: Bauhaus.inkMuted(b),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 「我的分类」分区标题行（2026-11-28 用户定）。
+///
+/// · 标题自己带折叠箭头，点它收 / 放下面的分类子项；
+/// · 整行**悬浮**时铺 hover 底色，最右侧露出一枚「+」新建分组钮；不悬浮不露。
+///
+/// 「+」刻意做成标题按钮的**兄弟**而不是子节点：嵌套 InkWell 会让两者的点击
+/// 手势在竞技场里打架（子节点赢 ⇒ 标题的折叠被吞掉），踩过就记住。
+class _CalendarSectionHeader extends StatefulWidget {
+  const _CalendarSectionHeader({
+    required this.rowKey,
+    required this.title,
+    required this.expanded,
+    required this.onToggle,
+    this.onAdd,
+  });
+
+  /// 折叠按钮的 Semantics key（测试按它定位）。
+  final Key rowKey;
+  final String title;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  /// 「+」新建分组（null = 这一段没有新建入口，例如「标签」段）。
+  final VoidCallback? onAdd;
+
+  @override
+  State<_CalendarSectionHeader> createState() => _CalendarSectionHeaderState();
+}
+
+class _CalendarSectionHeaderState extends State<_CalendarSectionHeader> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Brightness b = theme.colorScheme.brightness;
+    final Color ink = Bauhaus.inkMuted(b);
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          // 整行（含右侧 + 那一格）共用一条 hover 底色。
+          color: _hover ? AppTheme.hoverOverlay(b) : Colors.transparent,
+          borderRadius: BorderRadius.circular(Tokens.radiusXxs),
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Semantics(
+                key: widget.rowKey,
+                button: true,
+                expanded: widget.expanded,
+                child: InkWell(
+                  hoverColor: Colors.transparent,
+                  onTap: widget.onToggle,
+                  borderRadius: BorderRadius.circular(Tokens.radiusXxs),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Tokens.spaceXs,
+                      vertical: Tokens.spaceSm,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        RotatedBox(
+                          quarterTurns: widget.expanded ? 1 : 0,
+                          child: tabler.ChevronRight(
+                            height: Tokens.iconXxs,
+                            width: Tokens.iconXxs,
+                            strokeWidth: Tokens.iconStroke,
+                            colorFilter: ui.ColorFilter.mode(
+                              ink,
+                              ui.BlendMode.srcIn,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: Tokens.spaceXs),
+                        Expanded(
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (_hover && widget.onAdd != null)
+              _AddGroupButton(onTap: widget.onAdd!),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 「我的分类」行最右侧的新建分组钮（**只在悬浮时**出现）。
+///
+/// 它只在悬浮里露面、又没有文字 ⇒ 必须给 Tooltip 说明用途（2026-11-28 用户报
+/// 「没有悬浮提示」）。`excludeFromSemantics: true`：读屏名走下面那条
+/// [Semantics.label]，不让 tooltip 再念一遍同名。
+class _AddGroupButton extends StatelessWidget {
+  const _AddGroupButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Brightness b = Theme.of(context).colorScheme.brightness;
+    return Tooltip(
+      message: '新建分组',
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        label: '新建分组',
+        child: InkWell(
+          hoverColor: Colors.transparent,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(Tokens.radiusXxs),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.spaceSm,
+              vertical: Tokens.spaceSm,
+            ),
+            child: tabler.Plus(
+              height: Tokens.iconSm,
+              width: Tokens.iconSm,
+              strokeWidth: Tokens.iconStroke,
+              colorFilter: ui.ColorFilter.mode(
+                Bauhaus.inkMuted(b),
+                ui.BlendMode.srcIn,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -625,8 +1663,10 @@ class _CompactMonthHeader extends ConsumerWidget {
     Widget chevron(Widget icon, String tip, int delta) => _TinyButton(
       icon: icon,
       tooltip: tip,
-      onTap: () =>
-          notifier.pickMonth(DateTime(month.year, month.month + delta)),
+      onTap: () {
+        notifier.pickMonth(DateTime(month.year, month.month + delta));
+        _syncCalendarListToSelection(ref);
+      },
     );
     ui.ColorFilter inkFilter() =>
         ui.ColorFilter.mode(Bauhaus.inkMuted(b), ui.BlendMode.srcIn);
@@ -639,7 +1679,13 @@ class _CompactMonthHeader extends ConsumerWidget {
         ),
         const Spacer(),
         if (showGoToday) ...<Widget>[
-          _TinyButton(label: '回到今天', onTap: notifier.goToday),
+          _TinyButton(
+            label: '回到今天',
+            onTap: () {
+              notifier.goToday();
+              _syncCalendarListToSelection(ref);
+            },
+          ),
           const SizedBox(width: Tokens.spaceXs),
         ],
         chevron(
@@ -1241,15 +2287,24 @@ class _CardsGrid extends StatelessWidget {
     required this.items,
     required this.onOpen,
     this.onUnfavorite,
+    this.onContextMenu,
     this.hitsById,
     this.highlightQuery,
+    this.showCardBorder = true,
   });
 
   final List<Note> items;
   final ValueChanged<Note> onOpen;
 
+  /// 日历右格只读结果页关掉墨边；其余视图保持默认实卡边框。
+  final bool showCardBorder;
+
   /// 收藏视图传入：卡片右上出一枚实心星，点它就地取消收藏。其余视图传 `null`。
   final ValueChanged<Note>? onUnfavorite;
+
+  /// 卡片右键（2026-11-29）：日历分组结果页传入，弹「移出分组」。
+  /// 其余视图传 `null`（主页的归组入口在左侧列表行上，卡片不重复）。
+  final void Function(Offset globalPos, Note note)? onContextMenu;
 
   /// 搜索结果态传入：noteId → 命中信息（含 snippet）。卡片摘要位改用命中
   /// 片段，标题/片段高亮 [highlightQuery]。浏览态传 `null`。
@@ -1294,8 +2349,12 @@ class _CardsGrid extends StatelessWidget {
         onUnfavorite: onUnfavorite == null
             ? null
             : () => onUnfavorite!(items[i]),
+        onContextMenu: onContextMenu == null
+            ? null
+            : (Offset p) => onContextMenu!(p, items[i]),
         hit: hitsById?[items[i].id],
         highlightQuery: highlightQuery,
+        showCardBorder: showCardBorder,
       ),
     );
   }
@@ -1307,22 +2366,28 @@ class _CardsGrid extends StatelessWidget {
 /// - 画布：**几何缩略图**（[_CanvasThumbnail]，真实 item 几何 fit 绘制）
 ///   + 标题 + 标签 + 相对时间，标题仍带 [CustomIcons.canvas] 角标。
 ///
-/// 用现成卡片三件套（[AppTheme.cardFill] / [cardStroke] / [cardFillHover]）——
-/// 静止态**有底色**（与列表行"显式透明"相反：卡片是一块浮起的板子，透明就没了
-/// 卡片的样子）。
+/// 用现成卡片三件套（surface / hover / 1.5px 墨边）——静止态**有底色**
+/// （与列表行"显式透明"相反：卡片是一块板子，透明就没了卡片的样子）。
+/// 墨边由 [showCardBorder] 控制：日历右格关掉，主页 / 搜索结果保留。
 class _NoteCard extends StatefulWidget {
   const _NoteCard({
     super.key,
     required this.note,
     required this.onOpen,
     this.onUnfavorite,
+    this.onContextMenu,
     this.hit,
     this.highlightQuery,
+    this.showCardBorder = true,
   });
 
   final Note note;
   final VoidCallback onOpen;
   final VoidCallback? onUnfavorite;
+
+  /// 卡片右键（指针全局坐标）：日历分组结果页用它弹「移出分组」。
+  /// `null` ⇒ 卡片不响应右键（主页 / 搜索）。
+  final ValueChanged<Offset>? onContextMenu;
 
   /// 搜索结果态的命中信息（null = 浏览态）：非空时摘要位优先显示
   /// [SearchHit.snippet]（命中块文本）。
@@ -1330,6 +2395,9 @@ class _NoteCard extends StatefulWidget {
 
   /// 查询词；非空时标题与摘要里的命中词披主题色（搜索结果态）。
   final String? highlightQuery;
+
+  /// 是否画 1.5px 墨边。日历右格只读结果页传 false，避免整排卡片过重。
+  final bool showCardBorder;
 
   @override
   State<_NoteCard> createState() => _NoteCardState();
@@ -1371,12 +2439,12 @@ class _NoteCardState extends State<_NoteCard> {
     final String? displaySummary = snippet ?? summary;
     final String? highlight = widget.highlightQuery;
 
-    return FocusRing(
+    final Widget card = FocusRing(
       focusNode: _focus,
       borderRadius: radius,
       child: Material(
-        // 包豪斯扁平卡：白面 + 1.5px 墨硬边；hover = 墨 6% 浅覆（单色——唯一蓝只给
-        // 「新建」胶囊描边，卡片不再用蓝）。
+        // 包豪斯扁平卡：白面 +（可选）1.5px 墨硬边；hover = 墨 6% 浅覆。
+        // 日历右格是只读结果页，整排墨边太重 ⇒ 只在那条路径关掉。
         color: _hover
             ? Color.alphaBlend(
                 Bauhaus.hover(brightness),
@@ -1396,7 +2464,9 @@ class _NoteCardState extends State<_NoteCard> {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: radius,
-              border: Bauhaus.cardBorder(brightness),
+              border: widget.showCardBorder
+                  ? Bauhaus.cardBorder(brightness)
+                  : null,
             ),
             padding: const EdgeInsets.all(Tokens.spaceMd),
             child: Column(
@@ -1465,6 +2535,16 @@ class _NoteCardState extends State<_NoteCard> {
           ),
         ),
       ),
+    );
+
+    // 右键：日历分组结果页的「移出分组」。只挂**次键**，主键点击仍走
+    // InkWell（`behavior: opaque` 让卡片空白处也能右键到）。
+    if (widget.onContextMenu == null) return card;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapDown: (TapDownDetails d) =>
+          widget.onContextMenu!(d.globalPosition),
+      child: card,
     );
   }
 

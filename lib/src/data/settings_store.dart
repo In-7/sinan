@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 
 /// 应用设置的持久化（settings 表的 key-value 读写）。
@@ -28,5 +30,29 @@ class SettingsStore {
       'ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
       <Object?>[key, value],
     );
+  }
+
+  /// 读一个字符串列表（值是 JSON 数组）。
+  ///
+  /// 缺键 / 脏值 / 非数组 ⇒ **空列表**：设置读挂了绝不该把调用方的界面带崩，
+  /// 顶多少几个自定义分组（用户重建即可）。
+  List<String> getStringList(String key) {
+    final String? raw = get(key);
+    if (raw == null || raw.trim().isEmpty) return const <String>[];
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! List) return const <String>[];
+      return <String>[
+        for (final Object? v in decoded)
+          if (v is String && v.trim().isNotEmpty) v.trim(),
+      ];
+    } on FormatException {
+      return const <String>[];
+    }
+  }
+
+  /// 写一个字符串列表（JSON 数组）。空列表也写（落一个空数组）。
+  void setStringList(String key, List<String> values) {
+    set(key, jsonEncode(values));
   }
 }

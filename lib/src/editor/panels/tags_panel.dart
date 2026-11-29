@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
@@ -102,7 +102,9 @@ class _TagsPanelState extends ConsumerState<TagsPanel> {
     // 建议池：**本空间**的标签（2026-11-21 用户定：组件 UI 共用、数据各自）。
     // 笔记空间只建议 spark/note 用过的标签，画布空间只建议画布笔记自己的——
     // 画布面板里不会再冒出文档那套标签。排除已打的，最多 12 个防撑爆。
-    final NoteKind kind = _selfKind(ref.watch(notesProvider).value ?? const <Note>[]);
+    final NoteKind kind = _selfKind(
+      ref.watch(notesProvider).value ?? const <Note>[],
+    );
     final NoteSpace space = kind == NoteKind.canvas
         ? NoteSpace.canvas
         : NoteSpace.notes;
@@ -110,6 +112,10 @@ class _TagsPanelState extends ConsumerState<TagsPanel> {
     final List<String> suggestions = <String>[
       for (final (String tag, _) in ref.watch(tagsForSpaceProvider(space)))
         if (!have.contains(tag)) tag,
+      // 用户在日历里建的分组（可能一条笔记都没挂）也进建议池：否则新分组在
+      // 编辑器里只能靠手打同名标签挂笔记，没有一键可点。
+      for (final String name in ref.watch(customCategoriesProvider))
+        if (!have.contains(name)) name,
     ].take(12).toList();
 
     return SizedBox(

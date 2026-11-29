@@ -18,9 +18,11 @@ import '../theme/tokens.dart';
 import '../domain/note.dart';
 import 'home_hub.dart'
     show
+        CalendarTagStat,
         CanvasThumbnailView,
         FilterMenuButton,
         NoteSort,
+        calendarListSummaryProvider,
         homeItemsProvider,
         homeSortProvider;
 import 'note_display.dart';
@@ -276,6 +278,14 @@ class _NoteListColumnState extends ConsumerState<NoteListColumn> {
     // 键盘导航用同一份顺序（见 [_moveActive]）。
     _shown = shown;
 
+    // 归组用的分组名单（内置三项 + 自建）：排序与日历左列**同一套**
+    // （最近使用 → 条数 → 名称），所以右键菜单和日历左列看到的是同一个顺序。
+    final List<String> groups = ref
+        .watch(calendarListSummaryProvider)
+        .groups
+        .map<String>((CalendarTagStat g) => g.tag)
+        .toList(growable: false);
+
     // **按时间分组**（2026-10-21 用户定，方案 A）：组头（今天 / 昨天 / `12 月 31 日`）
     // 替行内日期说话，行内不再显示"2 天前"——那玩意儿每行重复同一天、还把右缘
     // 占成一条竖列（见 [_NoteRow]）。
@@ -441,6 +451,13 @@ class _NoteListColumnState extends ConsumerState<NoteListColumn> {
                       onDelete: () => _trash(context, ref, n),
                       onToggleFavorite: () =>
                           ref.read(notesProvider.notifier).togglePromoted(n),
+                      // 归组（2026-11-29）：右键 / 「···」→「分组 ▸」。
+                      // 单选语义只在 [_toggleGroup] 写一遍。
+                      groups: groups,
+                      onToggleGroup: (String g) =>
+                          unawaited(_toggleGroup(n, g)),
+                      onCreateGroup: () =>
+                          unawaited(_createGroupAndAssign(n)),
                       // ↑/↓：读当前顺序 + 选中，算上/下一篇，走 [LocateNotifier.preview]
                       // （静默选中、**不入历史**，不刷爆前进/后退栈）。选中行自己在
                       // didUpdateWidget 里滚入视野 + 接管焦点（焦点锚跟着选中走）。
@@ -475,6 +492,84 @@ class _NoteListColumnState extends ConsumerState<NoteListColumn> {
     );
     if (!ok) return;
     await ref.read(notesProvider.notifier).trashNote(note.id);
+  }
+
+  /// 点了一个组名：**已经在里面 ⇒ 取消**（摘掉组名），否则归到它。
+  ///
+  /// 单选由 [NotesNotifier.setNoteGroup] 保证（先摘掉所有旧组名再挂新的），
+  /// 所以这里只判断"是 toggle 还是要换组"这一件事。
+  Future<void> _toggleGroup(Note note, String name) async {
+    final bool inside = note.tags.contains(name);
+    await ref
+        .read(notesProvider.notifier)
+        .setNoteGroup(note.id, inside ? null : name);
+  }
+
+  /// 子菜单末尾的「+ 新建分组…」：就地建组并把这行归进去。
+  ///
+  /// 组名与标签共用命名空间，所以连"重名"都不算错误——[CustomCategoriesNotifier.add]
+  /// 拒绝重名只是说不必再记一次名单，归入动作照做（内置三项同理）。
+  Future<void> _createGroupAndAssign(Note note) async {
+    final String? input = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => const _NewGroupDialog(),
+    );
+    final String name = (input ?? '').trim();
+    if (name.isEmpty) return;
+    ref.read(customCategoriesProvider.notifier).add(name);
+    await ref.read(notesProvider.notifier).setNoteGroup(note.id, name);
+  }
+}
+
+/// 「新建分组」的小弹窗（列表条目菜单 → 分组 ▸ → 新建分组…）。
+///
+/// 与日历左列那个「+」就地输入框是**同一个语义**，只是入口在菜单里、没有
+/// 常驻位置可以展开，所以用弹窗。空名直接禁用确认键（不让用户按了才被拒）。
+class _NewGroupDialog extends StatefulWidget {
+  const _NewGroupDialog();
+
+  @override
+  State<_NewGroupDialog> createState() => _NewGroupDialogState();
+}
+
+class _NewGroupDialogState extends State<_NewGroupDialog> {
+  final TextEditingController _input = TextEditingController();
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final String name = _input.text.trim();
+    if (name.isEmpty) return;
+    Navigator.of(context).pop(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('新建分组'),
+      content: TextField(
+        controller: _input,
+        autofocus: true,
+        decoration: const InputDecoration(hintText: '分组名'),
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          // 空名禁用：分组名不能是空白（与日历左列「+」同一条校验）。
+          onPressed: _input.text.trim().isEmpty ? null : _submit,
+          child: const Text('新建'),
+        ),
+      ],
+    );
   }
 }
 
@@ -914,6 +1009,14 @@ class _ListEmpty extends StatelessWidget {
 ///   **只传 note / onOpen** ⇒ 不显示「···」、不响应右键、↑/↓ 不接管
 ///   （日历页只读，2026-11-26 用户定）。两者列宽同为 240（216 可用），
 ///   所以形态天然一致，画布行同样带鸟瞰。
+///
+/// ## 条目菜单里的「分组 ▸」（2026-11-29 用户定）
+///
+/// 归组的入口就放在这里：右键 / 「···」→ **分组**（hover 即展开子菜单）→
+/// 点一个组名即归入该组（**单选**：父层先摘掉所有旧组名再挂新的）。
+/// 所以菜单用的是 [MenuAnchor] + [SubmenuButton] 而不是 `showMenu` 的
+/// [PopupMenuItem]——后者弹不出 hover 子菜单（`PopupMenuItem` 没有 submenu，
+/// 只能再点一次开第二层）。
 class NoteListRow extends StatefulWidget {
   const NoteListRow({
     super.key,
@@ -925,6 +1028,9 @@ class NoteListRow extends StatefulWidget {
     this.onNavigate,
     this.onDelete,
     this.onToggleFavorite,
+    this.groups = const <String>[],
+    this.onToggleGroup,
+    this.onCreateGroup,
     this.anchorKey,
   });
 
@@ -954,8 +1060,20 @@ class NoteListRow extends StatefulWidget {
   /// 见 `NoteStore.allNotes` 的 ORDER BY）。
   final VoidCallback? onToggleFavorite;
 
-  /// 两个动作都没传 ⇒ 本行**没有条目菜单**（「···」不出现、右键不响应）。
-  bool get _hasMenu => onDelete != null || onToggleFavorite != null;
+  /// 分组名单（内置三项 + 用户自建）。空 ⇒ 菜单里不出「分组 ▸」。
+  /// 顺序 = 日历左列那套「最近使用 → 条数 → 名称」，两处口径一致。
+  final List<String> groups;
+
+  /// 点了一个组名：**父层**按"点当前组 = 取消，点别的 = 归到它"处理
+  /// （单选逻辑只在父层写一遍，行不做判断）。
+  final ValueChanged<String>? onToggleGroup;
+
+  /// 子菜单末尾的「+ 新建分组…」（就地建组并归入）。
+  final VoidCallback? onCreateGroup;
+
+  /// 没有任何条目动作 ⇒ 本行**没有菜单**（「···」不出现、右键不响应）。
+  bool get _hasMenu =>
+      onDelete != null || onToggleFavorite != null || onToggleGroup != null;
 
   @override
   State<NoteListRow> createState() => _NoteListRowState();
@@ -976,6 +1094,18 @@ class _NoteListRowState extends State<NoteListRow> {
   /// 与移动端 `NoteListView._menuOpen` 同一先例。
   bool _menuOpen = false;
   final FocusNode _focus = FocusNode();
+
+  /// 条目菜单的控制器（[MenuAnchor] 自己建的那枚也行，但右键要"在指针处开"，
+  /// 必须由外部调 `open(position:)` ⇒ 自己持有一枚）。
+  final MenuController _menu = MenuController();
+
+  /// 菜单面板内距对齐 `PopupMenu`（默认 `EdgeInsets.all(8)` 会整体右移 8，
+  /// 与本应用其它右键菜单差一档）。底色 / 描边 / 圆角 / 投影来自 `menuTheme`。
+  static const MenuStyle _menuStyle = MenuStyle(
+    padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
+      EdgeInsets.symmetric(vertical: Tokens.spaceSm),
+    ),
+  );
 
   @override
   void dispose() {
@@ -1037,74 +1167,118 @@ class _NoteListRowState extends State<NoteListRow> {
     );
   }
 
-  /// 条目菜单（右键）：目前在列里的动作只有「删除」（软删进全局回收站）。
+  /// 条目菜单（右键 / 「···」）：收藏 / **分组 ▸** / 删除。
   ///
-  /// 入口与样式对齐左侧旧列表 `NoteListView._openMenu`：零尺寸矩形锚在指针处、
-  /// 危险项用 `scheme.error`。
-  Future<void> _openMenu(Offset position) async {
-    // 无动作（日历只读行）⇒ 根本不该弹菜单，连"菜单目标"标记都不置。
+  /// 2026-11-29 从 `showMenu` 迁到 [MenuAnchor]：分组要**鼠标一放就展开**的
+  /// 子菜单，`PopupMenuItem` 没有 submenu 槽位（只能再点一次开第二层）。
+  /// 位置仍锚在指针处——`MenuController.open(position:)` 收的是**相对本组件
+  /// 的局部坐标**，所以右键拿到的全局点要先 `globalToLocal`。
+  void _openMenu(Offset globalPosition) {
+    // 无动作（日历只读行）⇒ 根本不该弹菜单。
     if (!widget._hasMenu) return;
-    // 菜单开着期间把本行标成"菜单目标"（2026-11-20 修 bug：点「···」后鼠标移向
-    // 菜单 ⇒ onExit 把 _hover 置 false ⇒ 悬浮底色消失，不知道点到哪行）。照移动端
-    // `NoteListView._openMenu` 的 `_menuOpen` 先例：菜单开着 ⇒ 行保持 hover 底色。
-    // `showMenu` 在**菜单关闭后**才返回，所以这是一对 setState。
-    setState(() => _menuOpen = true);
+    final RenderBox? box = context.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    _menu.open(position: box.globalToLocal(globalPosition));
+  }
+
+  /// 本行当前所在的分组名（单选 ⇒ 最多一个；历史数据里有多个时取第一个）。
+  String? _currentGroup() {
+    for (final String g in widget.groups) {
+      if (widget.note.tags.contains(g)) return g;
+    }
+    return null;
+  }
+
+  /// 条目菜单的项。`MenuStyle`（底色 / 描边 / 圆角 / 投影）来自 `menuTheme`，
+  /// 这里只把内距对齐 `PopupMenuItem`（M3 的 `MenuItemButton` 默认 12，差 4）。
+  List<Widget> _menuChildren(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool promoted = widget.note.promotedAt != null;
-    await showMenu<void>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
+    final String? current = _currentGroup();
+    const ButtonStyle itemStyle = ButtonStyle(
+      padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
+        EdgeInsets.symmetric(horizontal: Tokens.spaceLg),
       ),
-      items: <PopupMenuEntry<void>>[
-        // 收藏 / 取消收藏（2026-11-20 用户定）：与移动端 `NoteListView._openMenu`
-        // 同款（收藏 / 删除）。收藏项列表置顶（promoted_at，见 NoteStore.allNotes）。
-        if (widget.onToggleFavorite != null)
-          PopupMenuItem<void>(
-            onTap: widget.onToggleFavorite,
-            child: Row(
-              children: <Widget>[
-                if (promoted)
-                  const tabler.StarFilled(
-                    height: Tokens.iconSm,
-                    width: Tokens.iconSm,
-                    strokeWidth: Tokens.iconStroke,
-                  )
-                else
-                  const tabler.Star(
-                    height: Tokens.iconSm,
-                    width: Tokens.iconSm,
-                    strokeWidth: Tokens.iconStroke,
-                  ),
-                const SizedBox(width: Tokens.spaceSm),
-                Text(promoted ? '取消收藏' : '收藏'),
-              ],
-            ),
-          ),
-        if (widget.onDelete != null)
-          PopupMenuItem<void>(
-            onTap: widget.onDelete,
-            child: Row(
-              children: <Widget>[
-                tabler.Trash(
+    );
+
+    return <Widget>[
+      // 收藏 / 取消收藏（2026-11-20 用户定）：与移动端 `NoteListView._openMenu`
+      // 同款。收藏项列表置顶（promoted_at，见 NoteStore.allNotes）。
+      if (widget.onToggleFavorite != null)
+        MenuItemButton(
+          style: itemStyle,
+          onPressed: widget.onToggleFavorite,
+          leadingIcon: promoted
+              ? const tabler.StarFilled(
                   height: Tokens.iconSm,
                   width: Tokens.iconSm,
                   strokeWidth: Tokens.iconStroke,
-                  color: scheme.error,
+                )
+              : const tabler.Star(
+                  height: Tokens.iconSm,
+                  width: Tokens.iconSm,
+                  strokeWidth: Tokens.iconStroke,
                 ),
-                const SizedBox(width: Tokens.spaceSm),
-                Text('删除', style: TextStyle(color: scheme.error)),
-              ],
-            ),
+          child: Text(promoted ? '取消收藏' : '收藏'),
+        ),
+      // 分组：hover 即展开（[SubmenuButton] 自带 `hoverOpenDelay: Duration.zero`
+      // 的指针监听）。当前组打勾；**再点当前组 = 取消**（父层按 toggle 处理）。
+      if (widget.onToggleGroup != null && widget.groups.isNotEmpty)
+        SubmenuButton(
+          style: itemStyle,
+          menuStyle: _menuStyle,
+          leadingIcon: const tabler.Folder(
+            height: Tokens.iconSm,
+            width: Tokens.iconSm,
+            strokeWidth: Tokens.iconStroke,
           ),
-      ],
-    );
-    // 菜单关闭（showMenu 返回）⇒ 复位「菜单目标」标记。此时若鼠标仍悬在本行，
-    // `_hover` 仍为 true ⇒ 底色保持；若鼠标已移到菜单后没回来，底色自然退去。
-    if (mounted) setState(() => _menuOpen = false);
+          menuChildren: <Widget>[
+            for (final String g in widget.groups)
+              MenuItemButton(
+                style: itemStyle,
+                onPressed: () => widget.onToggleGroup!(g),
+                // 打勾位常驻同宽（否则整列文字会跟着勾左右跳）。
+                leadingIcon: SizedBox.square(
+                  dimension: Tokens.iconSm,
+                  child: g == current
+                      ? const tabler.Check(
+                          height: Tokens.iconSm,
+                          width: Tokens.iconSm,
+                          strokeWidth: Tokens.iconStroke,
+                        )
+                      : null,
+                ),
+                child: Text(g),
+              ),
+            if (widget.onCreateGroup != null) ...<Widget>[
+              const Divider(height: 1),
+              MenuItemButton(
+                style: itemStyle,
+                onPressed: widget.onCreateGroup,
+                leadingIcon: const tabler.Plus(
+                  height: Tokens.iconSm,
+                  width: Tokens.iconSm,
+                  strokeWidth: Tokens.iconStroke,
+                ),
+                child: const Text('新建分组…'),
+              ),
+            ],
+          ],
+          child: const Text('分组'),
+        ),
+      if (widget.onDelete != null)
+        MenuItemButton(
+          style: itemStyle,
+          onPressed: widget.onDelete,
+          leadingIcon: tabler.Trash(
+            height: Tokens.iconSm,
+            width: Tokens.iconSm,
+            strokeWidth: Tokens.iconStroke,
+            color: scheme.error,
+          ),
+          child: Text('删除', style: TextStyle(color: scheme.error)),
+        ),
+    ];
   }
 
   /// 「···」按钮的锚点（菜单贴在按钮下弹出）。
@@ -1116,7 +1290,7 @@ class _NoteListRowState extends State<NoteListRow> {
         _moreKey.currentContext?.findRenderObject() as RenderBox?;
     final Offset pos =
         box?.localToGlobal(box.size.bottomRight(Offset.zero)) ?? Offset.zero;
-    unawaited(_openMenu(pos));
+    _openMenu(pos);
   }
 
   @override
@@ -1190,7 +1364,9 @@ class _NoteListRowState extends State<NoteListRow> {
             ),
     );
 
-    return MouseRegion(
+    // 行本体。菜单（[MenuAnchor]）包在**最外层**、行本体放 builder 里：
+    // 右键在指针处开、子菜单 hover 展开，都由这一层负责。
+    final Widget body = MouseRegion(
       onEnter: (_) {
         if (!_hover) setState(() => _hover = true);
       },
@@ -1349,6 +1525,24 @@ class _NoteListRowState extends State<NoteListRow> {
           ),
         ),
       ),
+    );
+
+    // 没有条目动作的行（日历只读列表）不挂菜单：多一层 [MenuAnchor] 只是白建
+    // 一个 controller。
+    if (!widget._hasMenu) return body;
+    return MenuAnchor(
+      controller: _menu,
+      style: _menuStyle,
+      // `_menuOpen` 跟着**真实**开合走（不再围着 showMenu 手动置位）：
+      // 菜单开着的整段时间里，行保持 hover 底色 + 「···」常显。
+      onOpen: () {
+        if (!_menuOpen) setState(() => _menuOpen = true);
+      },
+      onClose: () {
+        if (_menuOpen) setState(() => _menuOpen = false);
+      },
+      menuChildren: _menuChildren(context),
+      builder: (BuildContext context, MenuController _, Widget? _) => body,
     );
   }
 }

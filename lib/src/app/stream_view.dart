@@ -17,7 +17,6 @@ import 'package:path/path.dart' as p;
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
 import '../domain/note.dart';
-import '../media/attachment_file_chip.dart';
 import '../media/media_kind.dart';
 import '../media/pending_media.dart';
 import '../notes/services/note_media_service.dart';
@@ -53,11 +52,11 @@ import 'stream_ledger_panel.dart' show showStreamLedger;
 /// - **真瀑布卡片墙**（可用宽 <680 单列 / <1100 两列 / 其上三列）：内容
 ///   自适应高、**全文零截断**、两列各自堆叠不等高——一眼概览所有想法
 ///   （用户定）。时间顺序不重要：排序按 createdAt，显示不带时间；
-/// - **双击**卡：就地编辑（同列宽、随内容长高，`Esc` / `Ctrl+Enter` 保存
-///   收起）——单击不编辑（2026-11-17 用户定，防误触）；右键菜单「编辑」、
-///   键盘 Enter 同一入口。时间与「更多」只在编辑态脚注里出现；
-/// - hover 卡：放大 1.025（呼应点击放大）；行上**右键**弹动作菜单（墙上
-///   最快的操作入口，零版面成本）；
+/// - **卡片只读**（2026-11-27 用户定）：单击 / 双击都不再编辑；右键菜单不再
+///   有「编辑」，`Enter` 改为打开动作菜单。要改就先「转为新笔记 / 新画布」
+///   再到那一端改；时间与「更多」不再出现；
+/// - hover 卡：放大 1.025（呼应点击聚焦）；**右键 / Enter** 弹动作菜单（墙上
+///   唯一的操作入口，零版面成本，键盘也可达）；
 /// - 选择：工具行换成「已选 N 条 / 取消」，勾选框覆盖卡左上角，合并走唯一的
 ///   实色按钮「合并为新笔记」；
 /// - 归档条目：只出现在「引用聚焦」视图，降对比、只读、脚注给红字「删除」。
@@ -80,28 +79,13 @@ class _StreamViewState extends ConsumerState<StreamView> {
   final FocusNode _searchFocus = FocusNode();
   String _query = '';
 
-  /// 多选合并：进入后点击行 = 勾选，不再展开编辑。
+  /// 多选合并：进入后点击卡 = 勾选（卡片已只读）。
   bool _selectMode = false;
   final Set<String> _selected = <String>{};
 
   /// **翻卡视图**的当前索引（0 = 最新；新→旧）。瞬态：不落库、不写条目状态。
   /// 切回列表 / 重新进卡组时保留（用户定"位置互认"）。
   int _deckIndex = 0;
-
-  /// 卡片墙里**就地编辑**的那一条（2026-11-17：同列宽、随内容长高，不跨列）。
-  /// 单值 ⇒ 同时只展开一张。换卡时旧卡的失焦保存是异步的，收尾**只清自己**
-  /// （见下），否则会把刚展开的新卡挤回折叠态。
-  String? _expandedId;
-
-  void _setExpanded(String id, bool value) {
-    setState(() {
-      if (value) {
-        _expandedId = id;
-      } else if (_expandedId == id) {
-        _expandedId = null;
-      }
-    });
-  }
 
   @override
   void dispose() {
@@ -322,8 +306,12 @@ class _StreamViewState extends ConsumerState<StreamView> {
                   _CaptureBar(onSubmit: _capture, autofocus: false),
                   margin,
                 ),
-                const SizedBox(height: Tokens.spaceXl),
-                // 卡组自己铺满剩余高度：**整页不滚动**（用户定）。
+                // 卡组紧接输入框铺满剩余高度：**整页不滚动**（用户定）。
+                //
+                // ⚠️ 这里**不能**像列表视图那样塞 `SizedBox(height: spaceXl)`：
+                // 卡组内部已把固定尺寸中央卡垂直居中，额外 24 只加在"输入框 →
+                // 卡顶"一侧，会变成上 48 / 下 24（2026-11-27 用户实报）。
+                // 去掉后两侧共用同一个居中余量，上距 = 下距。
                 Expanded(
                   child: StreamDeckView(
                     items: flow.shown,
@@ -396,9 +384,8 @@ class _StreamViewState extends ConsumerState<StreamView> {
                       // 列数按**可用宽**自适应——AI 栏在 <1000 会自动收起、内容反而
                       // 变宽，按窗口宽定列会在 1000~1150（AI 开着、内容最窄）排成碎卡。
                       //
-                      // 就地编辑（2026-11-17 同日定）：点开的卡在**自己的列里**长高，
-                      // 不跨列；时间 /「更多」进编辑脚注。全文零截断——长卡只是把
-                      // 那一列拉长，瀑布下不破版。
+                      // 全文零截断（2026-11-17 用户定）——长卡只把那一列拉长，
+                      // 瀑布下不破版；卡片只读，不再有展开态。
                       //
                       // 滚动视口仍整卡宽：滚动条贴窗口/卡片右缘，两侧留白也能滚
                       // （2026-10-18 用户实报"以为不能滚"）。
@@ -843,29 +830,27 @@ class _StreamViewState extends ConsumerState<StreamView> {
     );
   }
 
-  /// 一张灵感卡：**自适应高**（全文零截断，卡高由内容决定）；**双击**就地编辑
-  /// （同列宽、长高，不跨列）——单击不编辑，右键「编辑」/ Enter 同入口。
-  /// 稳定 [ValueKey]：state（编辑文本 / 悬浮 / 菜单）跟条目走，不跟索引走。
+  /// 一张灵感卡：**自适应高**（全文零截断，卡高由内容决定），**只读**
+  /// （2026-11-27 用户定：要改就先转成笔记 / 画布再去改）。
+  /// 稳定 [ValueKey]：state（悬浮 / 菜单）跟条目走，不跟索引走。
   Widget _card(StreamItem item) => _StreamCard(
     key: ValueKey<String>(item.id),
     item: item,
     archived: item.archived,
-    expanded: _expandedId == item.id,
-    onExpandChanged: (bool value) => _setExpanded(item.id, value),
     selectMode: _selectMode,
     selected: _selected.contains(item.id),
     onToggleSelect: () => _toggleSelected(item.id),
   );
 
-  /// **翻卡视图**的中央卡（2026-11-25）：与列表卡同一套交互，但——
+  /// **翻卡视图**的中央卡（2026-11-25）：视觉与列表卡同源，但——
   /// 卡内四周大留白（[Tokens.spaceXl]）、正文**居中**、**卡高恒定**（由
   /// [StreamDeckView] 给定），内容短时垂直居中、长时卡内滚动。
+  ///
+  /// 同样只读（2026-11-27 用户定）：不抢方向键，右键 / Enter 只开动作菜单。
   Widget _deckCard(StreamItem item) => _StreamCard(
     key: ValueKey<String>('deck-${item.id}'),
     item: item,
     archived: item.archived,
-    expanded: false,
-    onExpandChanged: (_) {},
     selectMode: false,
     selected: false,
     padding: const EdgeInsets.all(Tokens.spaceXl),
@@ -1421,11 +1406,11 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
 /// - **自适应高 + 全文零截断**：内容就是全部版面（2026-11-17 用户定"看全部"）。
 ///   右上角「N 图」「N 视频」角标（有附件才有：这是内容信号；视频 Tier 0 起
 ///   分开计数）；
-/// - **双击**就地编辑（同列宽、随内容长高，不跨列），`Esc` / `Ctrl+Enter`
-///   保存收起——单击不编辑（2026-11-17 用户定，防误触），右键菜单「编辑」、
-///   键盘 Enter 同一入口。**时间与「更多」只在编辑态**的底部条里出现；
-/// - **右键**弹动作菜单（复制 / 转为 / 删除红字，锚在光标处）——墙上最快的
-///   操作入口，零版面成本（2026-11-16 起，2026-11-17 用户定保留）；
+/// - **只读**（2026-11-27 用户定）：灵感页不再就地编辑——单击 / 双击都不改，
+///   右键菜单不再有「编辑」，`Enter` 也不进编辑；要改先「转为新笔记 / 新画布」
+///   再到那一端改。时间与「更多」不再出现；
+/// - **右键 / Enter** 弹动作菜单（复制 / 转为 / 删除红字，锚在光标处）——墙上
+///   唯一的操作入口，零版面成本（2026-11-16 起，2026-11-27 补键盘入口）；
 /// - 多选模式：勾选框覆盖在左上角；归档条目只读、降对比、保留细脚注
 ///   （「归档于 …」）——**不设删除**（2026-11-17 用户定：归档 = 已转为
 ///   笔记/画布，内容有落地，这里是历史记录）。
@@ -1448,8 +1433,6 @@ class _StreamCard extends ConsumerStatefulWidget {
     required this.archived,
     required this.selectMode,
     required this.selected,
-    required this.expanded,
-    required this.onExpandChanged,
     this.onToggleSelect,
     this.padding,
     this.textAlign,
@@ -1484,9 +1467,6 @@ class _StreamCard extends ConsumerStatefulWidget {
   final bool selectMode;
   final bool selected;
 
-  /// 就地编辑（同列宽、随内容长高）。归档条目不可编辑。
-  final bool expanded;
-  final ValueChanged<bool> onExpandChanged;
   final VoidCallback? onToggleSelect;
 
   @override
@@ -1495,87 +1475,37 @@ class _StreamCard extends ConsumerStatefulWidget {
 
 class _StreamCardState extends ConsumerState<_StreamCard> {
   final FocusNode _rowFocus = FocusNode();
-  final FocusNode _editFocus = FocusNode();
-  final TextEditingController _editController = TextEditingController();
   bool _hover = false;
-
-  /// 指针按在卡内（含按下未放）。点「更多」时输入框在**按下瞬间**失焦、菜单
-  /// 要到抬起才开——失焦即收会把按钮连编辑态一起卸载（2026-11-17 用户实报
-  /// "点更多就关卡"）。[_onEditFocusChange] 靠这个标志区别"点卡内控件"
-  /// （焦点暂离，不收）与"点到卡外"（保存收起）。
-  bool _pressInCard = false;
 
   /// 菜单打开期间保持"悬浮态"：鼠标移进菜单时 [MouseRegion] 会触发 onExit，
   /// 只看 `_hover` 会让操作簇在弹窗打开的瞬间消失（2026-10-17 用户实报）。
   bool _menuOpen = false;
 
   @override
-  void initState() {
-    super.initState();
-    _editFocus.addListener(_onEditFocusChange);
-  }
-
-  @override
   void dispose() {
-    _editFocus.removeListener(_onEditFocusChange);
     _rowFocus.dispose();
-    _editFocus.dispose();
-    _editController.dispose();
     super.dispose();
   }
 
-  void _expand() {
-    if (widget.archived || widget.selectMode) return;
-    _editController.text = widget.item.text;
-    widget.onExpandChanged(true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _editFocus.requestFocus();
-    });
-  }
-
-  /// 失焦即收，但**一帧后再判**（2026-11-17 bug 修复）：点「更多」时输入框在
-  /// 按下瞬间失焦、菜单抬起才开，立即收会把按钮连编辑态一起卸载（用户实报
-  /// "点更多就关卡"）。指针还按在卡上（点卡内控件）或菜单 / 确认框开着 ⇒
-  /// 焦点只是暂离，不收；点到卡外（含切别的卡）才保存收起。
-  void _onEditFocusChange() {
-    if (_editFocus.hasFocus || !widget.expanded) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.expanded) return;
-      if (_menuOpen || _pressInCard) return;
-      unawaited(_saveAndCollapse());
-    });
-  }
-
-  Future<void> _saveAndCollapse() async {
-    final String text = _editController.text;
-    // 允许清空：flomo 式——已有卡片可清成空，空卡留着、输入态保留、不弹错。
-    // 空文本直接写回 store（`StreamStore.update` 已放行空）。
-    if (text.trim() != widget.item.text.trim()) {
-      await ref.read(streamProvider.notifier).edit(widget.item.id, text);
+  /// 卡片只读（2026-11-27 用户定）：单击只把焦点给本卡，不再进编辑；
+  /// 多选态仍只勾选，归档卡不聚焦。右键 / Enter 走动作菜单。
+  void _onViewTap() {
+    if (widget.archived) return;
+    if (widget.selectMode) {
+      widget.onToggleSelect?.call();
+      return;
     }
-    // 收尾只通知"自己收起"：换卡时这份异步回调可能晚于新卡的展开，
-    // 父级 [_setExpanded] 用 id 守卫，不会把新卡挤回去。
-    if (mounted) widget.onExpandChanged(false);
+    if (!_rowFocus.hasFocus) _rowFocus.requestFocus();
   }
 
-  /// 菜单动作的统一入口：动作全程挂"菜单开着"（`delete` 的确认框在**卡外**、
-  /// 会触发失焦，不挂起会把卡收掉），完事把焦点还给输入框、重挂"失焦即收"。
+  /// 菜单动作的统一入口：动作全程挂"菜单开着"（`delete` 的确认框在**卡外**）。
   Future<void> _runMenuAction(String value) async {
     if (!mounted) return;
     setState(() => _menuOpen = true);
     try {
       await _onMenu(value);
     } finally {
-      if (mounted) {
-        setState(() => _menuOpen = false);
-        _refocusEditor();
-      }
-    }
-  }
-
-  void _refocusEditor() {
-    if (mounted && widget.expanded && !_editFocus.hasFocus) {
-      _editFocus.requestFocus();
+      if (mounted) setState(() => _menuOpen = false);
     }
   }
 
@@ -1599,9 +1529,6 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
   Future<void> _onMenu(String value) async {
     final String id = widget.item.id;
     switch (value) {
-      case 'edit':
-        // 读态右键菜单「编辑」（2026-11-17 用户定）：与双击、键盘 Enter 同入口。
-        _expand();
       case 'copy':
         await _copyToClipboard();
       case 'to-note':
@@ -1629,26 +1556,7 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
       onExit: (_) {
         if (mounted && _hover) setState(() => _hover = false);
       },
-      child: Listener(
-        // 见 [_pressInCard]：按下置位在失焦之前（Listener 在命中链里先于
-        // TextField 的 TapRegion 收到事件），抬起清位。
-        onPointerDown: (_) => _pressInCard = true,
-        onPointerUp: (_) {
-          _pressInCard = false;
-          // 点完卡内控件把焦点还给输入框：重挂"失焦即收"，否则点过一次
-          // 卡内按钮后（焦点已丢）再点卡外不会触发收起。
-          if (mounted &&
-              widget.expanded &&
-              !_menuOpen &&
-              !_editFocus.hasFocus) {
-            _editFocus.requestFocus();
-          }
-        },
-        onPointerCancel: (_) => _pressInCard = false,
-        child: widget.expanded
-            ? _buildEditor(theme, attachments)
-            : _buildView(theme, attachments),
-      ),
+      child: _buildView(theme, attachments),
     );
   }
 
@@ -1695,16 +1603,10 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
     // 误当"文字前景"采样（否则饱和便签色压在 tint 底上被判假低对比、a11y 红）。
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      // 单击**不编辑**（2026-11-17 用户定，防误触）：单击只在多选模式勾选。
-      // 归档条目**不参与多选**（否则已处理的旧条目会被混进"合并成新笔记"里）。
-      onTap: widget.selectMode
-          ? (widget.archived ? null : widget.onToggleSelect)
-          : null,
-      // 双击 = 进编辑；与右键菜单「编辑」、键盘 Enter（下方 [Focus.onKeyEvent]）
-      // 同一入口。
-      onDoubleTap: widget.selectMode || widget.archived ? null : _expand,
-      // 右键 = 行级动作菜单（与 hover「更多」同款，锚在光标处）。
-      // 归档行、多选模式都照常弹（2026-11-16 用户定）。
+      // 只读（2026-11-27 用户定）：单击只聚焦，单击 / 双击都不进编辑；
+      // 多选态仍只勾选；归档卡不聚焦。右键 / Enter 走动作菜单。
+      onTap: _onViewTap,
+      // 右键 = 行级动作菜单，锚在光标处。归档行、多选模式都照常弹。
       onSecondaryTapDown: (details) =>
           unawaited(_showRowMenu(details.globalPosition)),
       child: FocusRing(
@@ -1721,7 +1623,8 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
             if (widget.selectMode) {
               widget.onToggleSelect?.call();
             } else {
-              _expand();
+              // 只读后 Enter 不再进编辑，改为打开动作菜单（键盘唯一入口）。
+              unawaited(_showRowMenu(_cardCenter()));
             }
             return KeyEventResult.handled;
           },
@@ -1944,12 +1847,10 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
   /// 色带语义（2026-11-19）：常态 = 便签色（按 id 稳定分配，饱和点睛）；
   /// hover 加宽到 6（"迎上来"）；选中转 primary（选中语义压过便签色）；归档退灰。
   ///
-  /// [pinned]：编辑态传 true —— 色带固定不随 hover 加宽（编辑时鼠标常驻卡上，
-  /// 随 hover 抖会一直保持宽态）。
   /// 左侧便签色带**已去掉**（2026-11-19 用户定：色带遮住文字）——便签观感改由
-  /// 彩色 tint 底承担（见 [_buildView] 的 bg），不再画色带。保留方法签名作直通，
+  /// 彩色 tint 底承担（见 [_buildView] 的 bg），不再画色带。保留方法名作直通，
   /// 调用点结构不动。
-  Widget _stripeAround({required Widget child, bool pinned = false}) => child;
+  Widget _stripeAround({required Widget child}) => child;
 
   /// 角标芯片（右上角常显）：图 / 视频计数各一枚。
   Widget _countChip(ThemeData theme, Brightness b, String label) => Container(
@@ -1967,92 +1868,15 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
     ),
   );
 
-  /// 灵感附件条：图片缩略图、视频文件片（双击系统播放器），左对齐、可横向滚动。
+  /// 动作菜单条目（右键 / Enter 共用）：复制 / 转为笔记 / 转为画布 / 删除。
   ///
-  /// 视频 Tier 0（2026-11-17）：不内联播放、不生成缩略图——文件片双击交给
-  /// 系统播放器（编解码覆盖反而更好），升级应用内播放时只换文件片的双击行为。
-  Widget _attachmentStrip(ThemeData theme, List<StreamAttachment> items) {
-    return Padding(
-      padding: const EdgeInsets.only(top: Tokens.spaceXs),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: <Widget>[
-            for (final StreamAttachment a in items)
-              Padding(
-                padding: const EdgeInsets.only(right: Tokens.spaceXs),
-                child: a.isVideo
-                    ? AttachmentFileChip(
-                        path: a.path,
-                        label: p
-                            .extension(a.path)
-                            .replaceFirst('.', '')
-                            .toUpperCase(),
-                      )
-                    : ClipRRect(
-                        borderRadius: BorderRadius.circular(Tokens.radiusSm),
-                        child: Image.file(
-                          File(a.path),
-                          width: 96,
-                          height: 96,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// hover 操作入口：只有「更多」一枚（复制已收进它的菜单，2026-10-20 用户定；
-  /// 归档自动，不在这里）。
-  ///
-  /// 同一份菜单也由行上**右键**唤出（2026-11-16 用户定，见 [_showRowMenu]）。
-  ///
-  /// 2026-10-17 调整：
-  /// - **去掉「引用到笔记」**——引用应从笔记 / 画布那一端发起（在正文里挑一条
-  ///   灵感），而不是在灵感列表里逐个推出去；
-  /// - 图标 24 → **20 框**（视觉 ≈15），槽 24。
-  ///
-  /// 📌 2026-11-17 起只出现在**编辑态**的底部条（读态卡只有内容）；
-  /// 卡上右键菜单是同款 actions 的快捷入口。
-  Widget _actions(ThemeData theme, {Key? key}) {
-    // 只剩一枚图标，靠右对齐，位置与原来的「更多」一致。
-    return Align(
-      key: key,
-      alignment: Alignment.centerRight,
-      child: _popupSlot(
-        tooltip: '更多',
-        icon: const tabler.Dots(
-          height: Tokens.iconMdSm,
-          width: Tokens.iconMdSm,
-        ),
-        items: _menuItems(theme.colorScheme),
-      ),
-    );
-  }
-
-  /// 「更多」菜单的条目：编辑态的「更多」与**右键**共用这一份（2026-11-16）。
-  ///
-  /// [withEdit]：读态右键菜单给「编辑」首项（2026-11-17 用户定：双击编辑 +
-  /// 右键编辑入口）；编辑态的「更多」不给（已经在编辑）。归档 / 多选模式
-  /// 也不给（归档只读，多选点卡是勾选）。
-  ///
-  /// [withDelete]：归档条目**不给删除**（2026-11-17 用户定：归档 = 已转为
-  /// 笔记/画布，内容有落地，这里只是历史记录）。「删除」给 [ColorScheme.error]
-  /// 红字——两处删除入口（本菜单 / 批量工具条）视觉统一，破坏性动作一眼可辨。
-  /// 确认框与软删语义在 [_onMenu] 的 `delete` 分支（`confirmTrashStream` ⇒
-  /// 进回收站，可恢复）。
+  /// 2026-11-27 起灵感只读，**不再有「编辑」**；要改先转成笔记 / 画布。
+  /// [withDelete]：归档条目不给删除（归档 = 已落地，只是历史记录）；「删除」
+  /// 用 [ColorScheme.error] 红字，与批量工具条同色。确认框在 [_onMenu]。
   List<PopupMenuEntry<String>> _menuItems(
     ColorScheme scheme, {
-    bool withEdit = false,
     bool withDelete = true,
   }) => <PopupMenuEntry<String>>[
-    if (withEdit) ...<PopupMenuEntry<String>>[
-      const PopupMenuItem(value: 'edit', child: Text('编辑')),
-      const PopupMenuDivider(),
-    ],
     const PopupMenuItem(value: 'copy', child: Text('复制')),
     const PopupMenuDivider(),
     const PopupMenuItem(value: 'to-note', child: Text('转为新笔记')),
@@ -2066,11 +1890,16 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
     ],
   ];
 
-  /// 右键弹同一份「更多」菜单，锚在**光标处**（不是图标下方）。
+  /// Enter 打开动作菜单时的锚点：卡片几何中心（右键仍锚在光标处）。
+  Offset _cardCenter() {
+    final RenderBox? box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return Offset.zero;
+    return box.localToGlobal(box.size.center(Offset.zero));
+  }
+
+  /// 右键 / Enter 弹同一份动作菜单，锚点分别是光标 / 卡片中心。
   ///
-  /// 归档行、多选模式照常弹（2026-11-16 用户定）：右键是行级动作的快捷入口，
-  /// 与左键（展开编辑 / 勾选）不冲突。`_menuOpen` 全程为 true ⇒ 弹窗期行
-  /// 保持悬浮态（与 [_popupSlot] 的 onOpened / onCanceled 同一口径）。
+  /// 归档行、多选模式照常弹；`_menuOpen` 全程为 true ⇒ 弹窗期行保持悬浮态。
   Future<void> _showRowMenu(Offset globalPos) async {
     final RenderBox overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
@@ -2085,158 +1914,16 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
       position: position,
       items: _menuItems(
         Theme.of(context).colorScheme,
-        withEdit: !widget.archived && !widget.selectMode,
-        // 归档条目不设删除（2026-11-17 用户定）。
+        // 归档条目不设删除。
         withDelete: !widget.archived,
       ),
     );
     if (!mounted) return;
     if (value == null) {
       setState(() => _menuOpen = false);
-      _refocusEditor();
       return;
     }
-    // `_runMenuAction` 接管 `_menuOpen` 与收尾（含 delete 确认框期间挂起）。
     await _runMenuAction(value);
-  }
-
-  /// 动作槽边长（热区）：24（= a11y 触达下限）。图标 20 框居中，留 2。
-  static const double _actionSlot = 24;
-
-  Widget _popupSlot({
-    required String tooltip,
-    required Widget icon,
-    required List<PopupMenuEntry<String>> items,
-  }) {
-    return PopupMenuButton<String>(
-      tooltip: tooltip,
-      padding: EdgeInsets.zero,
-      position: PopupMenuPosition.under,
-      // 弹窗期保持行的悬浮态（鼠标移进菜单会触发 onExit）。
-      onOpened: () => setState(() => _menuOpen = true),
-      onCanceled: () {
-        setState(() => _menuOpen = false);
-        _refocusEditor();
-      },
-      // `_runMenuAction` 接管 `_menuOpen`：动作全程挂起"失焦即收"
-      //（`delete` 的确认框在卡外、会触发失焦），完事还焦点给输入框。
-      onSelected: (String value) => unawaited(_runMenuAction(value)),
-      itemBuilder: (BuildContext _) => items,
-      // 用 child 而不是 icon：icon 版内部固定 48 的 IconButton，热区过大。
-      child: SizedBox(
-        width: _actionSlot,
-        height: _actionSlot,
-        child: Center(child: icon),
-      ),
-    );
-  }
-
-  Widget _buildEditor(ThemeData theme, List<StreamAttachment> attachments) {
-    final ColorScheme scheme = theme.colorScheme;
-    final Brightness brightness = theme.brightness;
-    return Focus(
-      onKeyEvent: (FocusNode _, KeyEvent event) {
-        if (event is! KeyDownEvent) return KeyEventResult.ignored;
-        final bool escape = event.logicalKey == LogicalKeyboardKey.escape;
-        final bool save =
-            event.logicalKey == LogicalKeyboardKey.enter &&
-            HardwareKeyboard.instance.isControlPressed;
-        if (escape || save) {
-          unawaited(_saveAndCollapse());
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Container(
-        // 裁圆角：让左侧便签色带贴合（与读态同法）。
-        clipBehavior: Clip.antiAlias,
-        // 左内距让开色带宽：文字不被色带压住。
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.spaceSm,
-          Tokens.spaceSm,
-          Tokens.spaceSm,
-          Tokens.spaceSm,
-        ),
-        decoration: BoxDecoration(
-          // 行底色现在**常显**，编辑态反过来用纯 surface：正在改的那条像一张
-          // 白纸压在一叠浅灰纸片上，靠色差自然浮出来（仍无阴影）。
-          color: scheme.surface,
-          borderRadius: BorderRadius.circular(Tokens.radiusSm),
-          // 整圈主色发丝边：整浮动的语言一致（不再用左侧单竖条），也不踩
-          // "圆角 + 四边异色"的 paint 断言。
-          border: Border.all(color: scheme.primary),
-        ),
-        // 左侧便签色带（pinned：编辑态固定 4px 不随 hover 抖）当"我是哪张"的锚。
-        child: _stripeAround(
-          pinned: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              TextField(
-                controller: _editController,
-                focusNode: _editFocus,
-                autofocus: true,
-                minLines: 1,
-                maxLines: null,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: Bauhaus.ink(brightness),
-                  height: 1.6,
-                ),
-                cursorColor: scheme.primary,
-                decoration: const InputDecoration(
-                  hintText: '改点什么…',
-                  isDense: true,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              // 编辑态看附件全貌：缩略图条（读态只报个数角标）。
-              if (attachments.isNotEmpty) _attachmentStrip(theme, attachments),
-              const SizedBox(height: Tokens.spaceXs),
-              // 编辑态的元信息条：**时间 + 更多**都只在这里出现（2026-11-17 用户定
-              // "内容是主要的"——读态卡不带脚注，操作挪进编辑态；右键菜单仍在卡上）。
-              Row(
-                children: <Widget>[
-                  // 时间是装饰性 meta：不参与朗读（卡标签已含正文）。
-                  ExcludeSemantics(
-                    child: Text(
-                      _dateClock(widget.item.createdAt),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: Bauhaus.inkMuted(brightness),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: Tokens.spaceSm),
-                  Flexible(
-                    child: Text(
-                      'Esc 保存 · Ctrl+Enter 保存',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: Bauhaus.inkMuted(brightness),
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  _actions(theme),
-                  TextButton(
-                    onPressed: _saveAndCollapse,
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      textStyle: theme.textTheme.labelMedium,
-                    ),
-                    child: const Text('完成'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   static String _clock(DateTime t) {

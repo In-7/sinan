@@ -127,6 +127,55 @@ final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
   SettingsNotifier.new,
 );
 
+/// 内置的三枚分类（固定显示，0 篇也露）。用户自建的分组另存，见
+/// [customCategoriesProvider]——它们与内置项共用同一套「分类」语义，
+/// 但**不**是文件夹：分类只是 [Note.tags] 的保存查询。
+const List<String> kCalendarBuiltInCategories = <String>['工作', '生活', '阅读'];
+
+/// 用户**显式建过**的自定义分组名单（可以一条笔记都没有）。
+///
+/// 分类本身是 [Note.tags] 的保存查询，天然只认「被用过的标签」；用户建了
+/// 一个还没挂笔记的分组时，若不留名单，这个空分组下次启动就没了。这里把
+/// 名单单独记在 settings 表的一个 key 里，空分组因此能留住。
+///
+/// 名单与 [Note.tags] **共用命名空间**：分组名就是标签名，笔记在编辑器里
+/// 打了同名标签即算进了这个分组（见日历分类区的汇总 provider）。
+final customCategoriesProvider =
+    NotifierProvider<CustomCategoriesNotifier, List<String>>(
+      CustomCategoriesNotifier.new,
+    );
+
+class CustomCategoriesNotifier extends Notifier<List<String>> {
+  /// 存储键（settings 表的 key，值是 JSON 数组）。
+  static const String storageKey = 'calendar.customCategories';
+
+  SettingsStore get _store => ref.read(settingsStoreProvider);
+
+  @override
+  List<String> build() => _store.getStringList(storageKey);
+
+  /// 新建分组。返回**是否真的建了**：空名 / 重复 / 内置名一律拒绝。
+  bool add(String raw) {
+    final String name = raw.trim();
+    if (name.isEmpty) return false;
+    if (kCalendarBuiltInCategories.contains(name)) return false;
+    if (state.contains(name)) return false;
+    state = <String>[...state, name];
+    _store.setStringList(storageKey, state);
+    return true;
+  }
+
+  /// 删掉一个自建分组（内置项不走这里）。
+  void remove(String name) {
+    if (!state.contains(name)) return;
+    state = <String>[
+      for (final String n in state)
+        if (n != name) n,
+    ];
+    _store.setStringList(storageKey, state);
+  }
+}
+
 /// 当前选中的笔记 id（桌面双栏共用的唯一导航态）。
 ///
 /// Riverpod 3 移除了 StateProvider（挪进 legacy 库），
@@ -1207,6 +1256,60 @@ class NotesNotifier extends AsyncNotifier<List<Note>> {
     await _settled();
     await _store.updateTags(id, tags);
     _replaceRow(id);
+  }
+
+  /// 把笔记**归到分组** [name]（2026-11-29 用户定：分组是**单选**结构）。
+  ///
+  /// 分组在存储上仍是 [Note.tags] 里的同名标签（零迁移），所以"归组"= 抹掉
+  /// 所有已有分组名的标签、再挂上新的这一个；**普通标签原样保留**——分组是
+  /// 结构，标签是正交元数据，两者互不干涉。
+  ///
+  /// [name] == null ⇒ 只摘掉所有分组名（这篇就不在任何分组里了）。
+  /// 与 [saveTags] 同一条口径：不动 `revised_at`，归组不算编辑。
+  Future<void> setNoteGroup(String id, String? name) async {
+    await _settled();
+    final Note? note = _noteById(id);
+    if (note == null) return;
+    final Set<String> groups = _groupNames();
+    final List<String> next = <String>[
+      for (final String t in note.tags)
+        if (!groups.contains(t)) t,
+      ?name,
+    ];
+    if (_sameStrings(next, note.tags)) return;
+    await saveTags(id, next);
+  }
+
+  /// 只摘掉**这一个**分组名（日历分组结果页的「移出」用；不动其他标签）。
+  Future<void> removeNoteGroup(String id, String name) async {
+    await _settled();
+    final Note? note = _noteById(id);
+    if (note == null || !note.tags.contains(name)) return;
+    await saveTags(id, <String>[
+      for (final String t in note.tags)
+        if (t != name) t,
+    ]);
+  }
+
+  /// 当前全部**分组名**（内置三项 + 用户自建，见 [customCategoriesProvider]）。
+  Set<String> _groupNames() => <String>{
+    ...kCalendarBuiltInCategories,
+    ...ref.read(customCategoriesProvider),
+  };
+
+  Note? _noteById(String id) {
+    for (final Note n in state.value ?? const <Note>[]) {
+      if (n.id == id) return n;
+    }
+    return null;
+  }
+
+  bool _sameStrings(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }
 

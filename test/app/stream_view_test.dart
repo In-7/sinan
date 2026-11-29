@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sinan/src/app/providers.dart';
 import 'package:sinan/src/app/stream_deck_view.dart';
 import 'package:sinan/src/app/stream_view.dart';
-import 'package:sinan/src/media/attachment_file_chip.dart';
 import 'package:sinan/src/data/database.dart';
 import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/data/settings_store.dart';
@@ -23,8 +22,8 @@ import 'package:sinan/src/theme/tokens.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
 
 /// 灵感界面：卡片墙（2026-11-17 由按日分组的时间流改版）、灵感内搜索、
-/// 多选合并、Enter 即录。时间顺序不重要，一眼概览优先——等高卡 + 卡内
-/// 日期脚注 + 点击就地展开看全部。
+/// 多选合并、Enter 即录。时间顺序不重要，一眼概览优先——自适应高 + 全文
+/// 零截断；卡片只读（2026-11-27），右键 / Enter 出动作菜单。
 void main() {
   late Database db;
   late NoteStore store;
@@ -67,16 +66,6 @@ void main() {
     );
   }
 
-  /// 双击进编辑。⚠️ 两次 tap 之间必须 `pump` 越过 `kDoubleTapMinTime`(40ms)：
-  /// 时间戳完全相同的两次 tap 会被 `DoubleTapGestureRecognizer` 当"抖动误触"
-  /// 重置（`hasElapsedMinTime()` 判定），onDoubleTap 永远不触发（2026-11-17 实测）。
-  Future<void> doubleTap(WidgetTester tester, Finder finder) async {
-    await tester.tap(finder);
-    await tester.pump(const Duration(milliseconds: 80));
-    await tester.tap(finder);
-    await tester.pumpAndSettle();
-  }
-
   Future<void> pumpView(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
@@ -93,9 +82,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('读态纯内容：无日期组标、无时间，时间在编辑态', (WidgetTester tester) async {
-    // 2026-11-17 二次定稿：内容是主要的 ⇒ 读态卡连脚注都不带（时间 / 更多
-    // 挪进编辑态底部条）；排序仍按 createdAt 倒序（时间管"排"不管"显"）。
+  testWidgets('纯内容：无日期组标、无时间，永不进编辑态', (WidgetTester tester) async {
+    // 2026-11-27 用户定：灵感只读，时间 / 更多不再出现；排序仍按 createdAt 倒序。
     final DateTime now = DateTime.now();
     seed('a', '今天的想法', now);
     seed('b', '昨天的想法', now.subtract(const Duration(days: 1)));
@@ -108,19 +96,16 @@ void main() {
     expect(
       find.textContaining(RegExp(r'\d{1,2}-\d{1,2} \d{2}:\d{2}')),
       findsNothing,
-      reason: '读态卡不带时间',
+      reason: '卡片不带时间',
     );
-
-    // 双击就地编辑 ⇒ 时间出现在底部条（`11-14 17:52`）。
-    await doubleTap(tester, find.text('今天的想法'));
     expect(
-      find.textContaining(RegExp(r'\d{1,2}-\d{1,2} \d{2}:\d{2}')),
-      findsOneWidget,
-      reason: '时间在编辑态的底部条',
+      find.byType(TextField),
+      findsNWidgets(2),
+      reason: '只有搜索框 + 捕获框，没有行内编辑框',
     );
   });
 
-  testWidgets('真瀑布卡片墙：自适应高、全文零截断、点击就地编辑', (WidgetTester tester) async {
+  testWidgets('真瀑布卡片墙：自适应高、全文零截断', (WidgetTester tester) async {
     final DateTime now = DateTime.now();
     // 短卡 + 多行长卡：验证"两边各自自适应高度，不要等高"（2026-11-17 用户定
     // ——行对齐会在矮卡旁留大片白）。
@@ -129,7 +114,7 @@ void main() {
     seed('b', longText, now.subtract(const Duration(seconds: 5)));
     await pumpView(tester); // 1400 宽 ⇒ 可用 1352 ⇒ 3 列（列数按可用宽自适应）
 
-    // 全文零截断（"看全部"是原始目标）：预览 Text 不带 maxLines。
+    // 全文零截断（"看全部"是原始目标）：Text 不带 maxLines。
     expect(
       tester.widget<Text>(find.text(longText)).maxLines,
       isNull,
@@ -147,16 +132,6 @@ void main() {
       greaterThan(shortCard.height * 2),
       reason: '真瀑布：短卡不被高卡拉齐（留白问题的根治点）',
     );
-
-    // 双击就地编辑：同列宽、不跨列（单列 ~440 @3 列 / 1400 宽）。
-    await doubleTap(tester, find.text('短'));
-    // 页面上还有灵感内搜索框 / 捕获输入框两个 TextField ⇒ 按 controller 文本锁定。
-    final Rect field = tester.getRect(
-      find.byWidgetPredicate(
-        (Widget w) => w is TextField && w.controller?.text == '短',
-      ),
-    );
-    expect(field.width, inInclusiveRange(300, 600), reason: '就地编辑：同列宽、不跨列');
   });
 
   testWidgets('灵感内搜索：即时过滤，不命中给"没有匹配"', (WidgetTester tester) async {
@@ -266,21 +241,6 @@ void main() {
     expect(find.text('归档 1'), findsOneWidget);
   });
 
-  testWidgets('编辑清空：空卡保留（flomo 式），不弹错、落库空', (WidgetTester tester) async {
-    seed('a', '原文', DateTime.now());
-    await pumpView(tester);
-
-    await doubleTap(tester, find.text('原文'));
-    // 搜索框(0，工具栏在输入框之上) / 捕获条(1) / 行内编辑框(2)
-    await tester.enterText(find.byType(TextField).at(2), '');
-    await tester.tap(find.text('完成'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('灵感不能为空'), findsNothing, reason: '清空不再弹"不能为空"');
-    expect(stream.byId('a')!.text, '', reason: '空文本应落库、卡片保留');
-    expect(find.text('（空）'), findsOneWidget, reason: '空卡收起态显示占位');
-  });
-
   testWidgets('多选只看待处理：勾选框不落在已处理上', (WidgetTester tester) async {
     final DateTime now = DateTime.now();
     seed('a', '待处理', now);
@@ -314,7 +274,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('复制'), findsNothing);
-    expect(find.byTooltip('更多'), findsNothing, reason: '更多只在展开态');
+    expect(find.byTooltip('更多'), findsNothing, reason: '只读卡不浮出更多按钮');
     expect(find.byTooltip('归档（已处理）'), findsNothing);
     expect(tester.getSize(find.text(text)).width, before.width);
     expect(tester.getSize(find.text(text)).height, before.height);
@@ -461,23 +421,6 @@ void main() {
     // 停在读态：图片缩略图是 Image.file，测试环境没有真文件会抛图解码错。
   });
 
-  testWidgets('编辑态：视频出文件片（双击系统播放器），不出缩略图', (WidgetTester tester) async {
-    // Tier 0（2026-11-17）：视频不内联播放、不生成缩略图——文件片双击交给
-    // 系统播放器。这里只钉"渲染的是文件片"；真拉起播放器进手点清单。
-    seed('b', '只有视频', DateTime.now());
-    stream.addAttachment(
-      streamId: 'b',
-      kind: 'video',
-      path: r'C:\test\sinan\y.mp4',
-    );
-    await pumpView(tester);
-
-    await doubleTap(tester, find.text('只有视频'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AttachmentFileChip), findsOneWidget);
-    expect(find.byType(Image), findsNothing, reason: '视频不生成缩略图');
-  });
-
   testWidgets('全选：只选当前可见（搜索过滤后的）条目', (WidgetTester tester) async {
     final DateTime now = DateTime.now();
     seed('a', '苹果 想法', now);
@@ -612,7 +555,7 @@ void main() {
   });
 
   testWidgets('列表行带稳定 ValueKey：state 跟条目走，不跟索引走', (WidgetTester tester) async {
-    // `_StreamRow` 有展开态 / 编辑 controller：没有 key 时 Sliver 按**索引**
+    // `_StreamCard` 有 hover / 菜单 state：没有 key 时 Sliver 按**索引**
     // 匹配，搜索过滤、新增、重排都会让这些 state 落到别的条目上（同
     // `note_list_view.dart` 修过的那个数据正确性问题）。
     seed('a', '甲', DateTime.now());
@@ -651,19 +594,20 @@ void main() {
     expect(find.text('香蕉'), findsOneWidget);
   });
 
-  testWidgets('更多菜单：删除是红字（与批量工具条同色）', (WidgetTester tester) async {
-    // 2026-11-16 用户定：破坏性动作要有视觉警示。删除入口统一 `scheme.error`。
-    // （2026-11-17 起归档条目不设删除 ⇒ 剩本菜单 / 批量工具条两处。）
-    // 2026-11-17 起「更多」只在**编辑态**（读态纯内容）⇒ 先双击进编辑再进菜单。
+  testWidgets('动作菜单：删除是红字（与批量工具条同色）', (WidgetTester tester) async {
+    // 2026-11-27 起只读：菜单由右键 / Enter 唤出，不再依赖编辑态「更多」按钮。
     seed('a', '一条', DateTime.now());
     await pumpView(tester);
 
-    await doubleTap(tester, find.text('一条'));
-    await tester.tap(find.byTooltip('更多'));
+    await tester.tapAt(
+      tester.getCenter(find.text('一条')),
+      buttons: kSecondaryButton,
+    );
     await tester.pumpAndSettle();
 
-    // 复制确实收在同一个「更多」菜单里。
     expect(find.text('复制'), findsOneWidget);
+    expect(find.text('转为新笔记'), findsOneWidget);
+    expect(find.text('转为新画布'), findsOneWidget);
     final Text deleteItem = tester.widget<Text>(find.text('删除'));
     expect(
       deleteItem.style?.color,
@@ -672,59 +616,48 @@ void main() {
     );
   });
 
-  testWidgets('双击才编辑、单击不进编辑；右键菜单含「编辑」', (WidgetTester tester) async {
-    // 2026-11-17 用户定：单击不编辑（防误触）；双击 / 右键「编辑」/ 键盘 Enter
-    // 是同一入口的三个触发方式。
+  testWidgets('卡片只读：单击/双击都不进编辑，右键菜单无「编辑」', (WidgetTester tester) async {
+    // 2026-11-27 用户定：灵感只读，想改先转成笔记 / 画布。
     seed('a', '一条', DateTime.now());
     await pumpView(tester);
 
-    Finder editor() => find.byWidgetPredicate(
-      (Widget w) => w is TextField && w.controller?.text == '一条',
-    );
-
     await tester.tap(find.text('一条'));
     await tester.pumpAndSettle();
-    expect(editor(), findsNothing, reason: '单击不进编辑');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('一条'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) => w is TextField && w.controller?.text == '一条',
+      ),
+      findsNothing,
+      reason: '慢速两次点击也不进编辑',
+    );
+    expect(find.text('完成'), findsNothing, reason: '没有编辑态底部条');
 
     await tester.tapAt(
       tester.getCenter(find.text('一条')),
       buttons: kSecondaryButton,
     );
     await tester.pumpAndSettle();
-    expect(find.text('编辑'), findsOneWidget, reason: '右键菜单给「编辑」首项');
-    await tester.tap(find.text('编辑'));
-    await tester.pumpAndSettle();
-    expect(editor(), findsOneWidget, reason: '右键「编辑」进编辑态');
-
-    // 收起后双击也进编辑。
-    await tester.tap(find.text('完成'));
-    await tester.pumpAndSettle();
-    await doubleTap(tester, find.text('一条'));
-    expect(editor(), findsOneWidget, reason: '双击进编辑');
+    expect(find.text('编辑'), findsNothing, reason: '右键菜单不再给编辑');
+    expect(find.text('转为新笔记'), findsOneWidget);
+    expect(find.text('转为新画布'), findsOneWidget);
   });
 
-  testWidgets('编辑态点「更多」：菜单开出来、卡片不收（bug 回归）', (WidgetTester tester) async {
-    // 2026-11-17 用户实报"点更多就关卡"：输入框在按下瞬间失焦、旧逻辑失焦
-    // 即收，按钮还没弹菜单就连编辑态一起卸载。`delete` 的确认框同理（在卡外）。
+  testWidgets('聚焦后 Enter 打开动作菜单，不再进编辑', (WidgetTester tester) async {
     seed('a', '一条', DateTime.now());
     await pumpView(tester);
-    await doubleTap(tester, find.text('一条'));
 
-    await tester.tap(find.byTooltip('更多'));
+    await tester.tap(find.text('一条'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
 
-    expect(find.text('复制'), findsOneWidget, reason: '菜单要开出来');
-    expect(find.text('完成'), findsOneWidget, reason: '卡片仍在编辑态（不收）');
-
-    // 菜单里的「删除」也点得动：确认框（卡外）打开期间卡片同样不收。
-    await tester.tap(find.text('删除'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('将 1 条灵感移入回收站？可在回收站恢复或彻底删除。'),
-      findsOneWidget,
-      reason: '确认框开出来',
-    );
-    expect(find.text('完成'), findsOneWidget, reason: '确认框期间卡片仍在');
+    expect(find.text('转为新笔记'), findsOneWidget, reason: 'Enter 开动作菜单');
+    expect(find.text('编辑'), findsNothing);
+    expect(find.text('完成'), findsNothing);
   });
 
   testWidgets('右键弹同款菜单：点删除走确认框，确认后进回收站', (WidgetTester tester) async {
@@ -867,6 +800,89 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('甲'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('翻卡视图：点中央卡聚焦后 ←/→ 仍能翻页', (WidgetTester tester) async {
+    // 只读后第一下只聚焦；读态卡对方向键返回 ignored，冒泡到卡组 Focus。
+    final DateTime now = DateTime.now();
+    seed('a', '甲', now);
+    seed('b', '乙', now.subtract(const Duration(minutes: 1)));
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('streamDeckCard')));
+    await tester.pumpAndSettle();
+    expect(find.text('甲'), findsOneWidget, reason: '点卡不进编辑');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.text('乙'), findsOneWidget, reason: '方向键照常翻页');
+  });
+
+  testWidgets('翻卡视图：两次点击也不进编辑，箭头始终可用', (WidgetTester tester) async {
+    final DateTime now = DateTime.now();
+    seed('a', '甲', now);
+    seed('b', '乙', now.subtract(const Duration(minutes: 1)));
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('甲'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('甲'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) => w is TextField && w.controller?.text == '甲',
+      ),
+      findsNothing,
+      reason: '慢速两次点击也不进编辑',
+    );
+    expect(find.text('完成'), findsNothing);
+    expect(
+      arrowOnPressed(tester, '下一条（→）'),
+      isNotNull,
+      reason: '没有编辑态，箭头不置灰',
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.text('乙'), findsOneWidget, reason: '方向键仍翻页');
+  });
+
+  testWidgets('翻卡视图：右键菜单无「编辑」', (WidgetTester tester) async {
+    seed('a', '甲', DateTime.now());
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    await tester.tapAt(
+      tester.getCenter(find.text('甲')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('编辑'), findsNothing, reason: '右键菜单不再给编辑');
+    expect(find.text('转为新笔记'), findsOneWidget);
+    expect(find.text('转为新画布'), findsOneWidget);
+  });
+
+  testWidgets('翻卡视图：Enter 开动作菜单，不进编辑', (WidgetTester tester) async {
+    seed('a', '甲', DateTime.now());
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('streamDeckCard')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.text('转为新笔记'), findsOneWidget, reason: 'Enter 开动作菜单');
+    expect(find.text('编辑'), findsNothing);
+    expect(find.text('完成'), findsNothing);
   });
 
   testWidgets('翻卡视图：卡高恒定、宽高居中（内容长短不改变画框）', (WidgetTester tester) async {
@@ -1034,6 +1050,33 @@ void main() {
       find.byKey(const Key('streamDeckCard')),
       findsOneWidget,
       reason: '下面那段换成了卡组',
+    );
+  });
+
+  testWidgets('翻卡视图：卡顶到输入框的下距 = 卡底到窗口底的下距', (WidgetTester tester) async {
+    // 2026-11-27 用户定：输入框与卡顶的间距要和卡底到窗口底的间距一致。
+    // 卡组内部已经垂直居中，宿主层不能再加单侧 SizedBox，否则上距多出 24。
+    seed('a', '一条', DateTime.now());
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+
+    final Rect capture = tester.getRect(
+      find
+          .ancestor(
+            of: find.text('记下此刻的想法…'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    final Rect card = tester.getRect(find.byKey(const Key('streamDeckCard')));
+    final double windowBottom =
+        (tester.view.physicalSize / tester.view.devicePixelRatio).height;
+
+    expect(
+      (card.top - capture.bottom) - (windowBottom - card.bottom),
+      closeTo(0, 1),
+      reason: '中央卡在输入框与窗口底之间垂直居中',
     );
   });
 }

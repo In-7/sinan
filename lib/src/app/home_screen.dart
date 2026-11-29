@@ -71,6 +71,11 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final String? selectedId = ref.watch(selectedNoteIdProvider);
+    // 右格分发既看「有没有打开笔记」，也看当前是不是日历视图：
+    // 日历未选中时不是空态，而是当前保存查询的卡片结果页（2026-11-28 用户定）。
+    final HomeView view = ref.watch(
+      navHistoryProvider.select((NavHistoryState s) => s.view),
+    );
 
     // ★ §5.6 阶段 2：**未选中 = 主页**（窗口底 + 卡片入口分区）；选中 = 笔记 /
     // 画布页。同一个 `selectedNoteIdProvider` 驱动，不新增页面栈——切换，不是叠加。
@@ -113,7 +118,11 @@ class HomeScreen extends ConsumerWidget {
         NoteKind.canvas;
     Widget detailPane() => withFade(
       selectedId == null
-          ? const _EmptyDetail(key: ValueKey<String>('empty'))
+          ? view == HomeView.calendar
+              ? const CalendarListResults(
+                  key: ValueKey<String>('calendar-list-results'),
+                )
+              : const _EmptyDetail(key: ValueKey<String>('empty'))
           : KeyedSubtree(
               key: const ValueKey<String>('editor-pane'),
               child: isCanvas
@@ -183,18 +192,30 @@ class HomeScreen extends ConsumerWidget {
       // 轨右边一张浮面卡，卡内两格 = [列表列 ┃ 详情]。列表列可折叠（标题栏最左折叠钮 /
       // Ctrl+B，走 [listCollapsedProvider]）——折叠时右格占满卡。**2026-11-14 起
       // 日历不再例外**：同一骨架，左列换 [CalendarListColumn]（月份网格 +
-      // 选中日篇目列表），右格恒为详情；折叠 / 发丝 / 焦点语义全部复用。
+      // 列表导航），右格在未选中时显示 [CalendarListResults] 卡片结果页、
+      // 选中后显示详情；折叠 / 发丝 / 焦点语义全部复用。
       // 详情实例只取一次（避免 rebuild）；折叠是**瞬时**的
       //（2026-10-28 方案②，无宽度补间）⇒ 编辑器只 relayout 一次，不会每帧重排全文。
       final Brightness brightness = Theme.of(context).brightness;
-      final HomeView view = ref.watch(
-        navHistoryProvider.select((NavHistoryState s) => s.view),
-      );
       // 历史钮：**内容卡左缘 + 12px 呼吸**（2026-10-21 用户定：所有视图同一位置，
       // 不再随"列表列折叠钮在不在条内"而左右跳）。2026-10-19 起从固定锚点回到左缘
       // 但留呼吸；列表列折叠钮已于同日搬进内容卡左上角（见下方 Stack 顶层）。
       const double historyInset = Tokens.railWidth + Tokens.spaceMd;
-      final Widget detail = detailPane();
+      // 日历详情上方留一枚回到结果页的面包屑；其余视图右格仍是「空态 / 详情」。
+      final Widget detail =
+          view == HomeView.calendar && selectedId != null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _CalendarResultBreadcrumb(
+                      title: ref.watch(calendarListTitleProvider),
+                      onBack: () =>
+                          ref.read(locateProvider.notifier).goHome(),
+                    ),
+                    Expanded(child: detailPane()),
+                  ],
+                )
+              : detailPane();
       final Widget cardChild = switch (view) {
         // **灵感**：一页纸流，**不走主从布局**。
         // 灵感没有"详情页"——右侧没有可展示的东西，240 列表列在这里只会与
@@ -256,9 +277,8 @@ class HomeScreen extends ConsumerWidget {
             Expanded(
               child: FocusTraversalOrder(
                 order: const NumericFocusOrder(30),
-                // 2026-11-14 用户定「右格恒为详情」：选中日篇目已搬进左列
-                // 日历列，未选中笔记时显示 [_EmptyDetail]，点左列任一行才出
-                // 编辑器 / 画布 —— 与笔记、画布页完全一致。
+                // 日历：未选中 = 当前列表的卡片结果页，选中 = 编辑器 / 画布。
+                // 其余视图仍是「空态 / 详情」二选一，与笔记、画布页一致。
                 child: detail,
               ),
             ),
@@ -636,6 +656,62 @@ class _PaperNoise extends StatelessWidget {
     return clipRadius == null
         ? noise
         : ClipRRect(borderRadius: clipRadius!, child: noise);
+  }
+}
+
+/// 日历详情上方的「← 列表名」面包屑：点它回到右格结果页。
+/// 只出现在日历视图且打开了某篇笔记时；走 [locateProvider.goHome]（会记入历史）。
+class _CalendarResultBreadcrumb extends StatelessWidget {
+  const _CalendarResultBreadcrumb({required this.title, required this.onBack});
+
+  final String title;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Brightness b = theme.colorScheme.brightness;
+    return Semantics(
+      key: const ValueKey<String>('calendar_result_breadcrumb'),
+      button: true,
+      label: '返回$title列表',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          hoverColor: AppTheme.hoverOverlay(b),
+          onTap: onBack,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.spaceLg,
+              Tokens.spaceSm,
+              Tokens.spaceLg,
+              Tokens.spaceSm,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                tabler.ChevronLeft(
+                  height: Tokens.iconXs,
+                  width: Tokens.iconXs,
+                  strokeWidth: Tokens.iconStroke,
+                  colorFilter: ui.ColorFilter.mode(
+                    Bauhaus.inkMuted(b),
+                    ui.BlendMode.srcIn,
+                  ),
+                ),
+                const SizedBox(width: Tokens.spaceXs),
+                Text(
+                  title,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Bauhaus.inkMuted(b),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

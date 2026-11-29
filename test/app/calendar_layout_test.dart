@@ -1,10 +1,11 @@
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 import 'package:sinan/src/app/home_hub.dart';
 import 'package:sinan/src/app/home_screen.dart';
-import 'package:sinan/src/app/note_list_column.dart';
 import 'package:sinan/src/app/providers.dart';
 import 'package:sinan/src/app/settings_panel.dart' show appNavigatorKey;
 import 'package:sinan/src/data/database.dart';
@@ -15,6 +16,8 @@ import 'package:sinan/src/theme/app_theme.dart';
 import 'package:sinan/src/theme/tokens.dart';
 // 只取 Database / sqlite3：sqlite3 还导出一个 `Row`，与 Flutter 的 Row 撞名。
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
+
+import 'dart:ui' show PointerDeviceKind;
 
 /// **日历视图布局契约**（2026-11-14 用户定）。
 ///
@@ -69,6 +72,15 @@ void main() {
     ),
   );
 
+  /// 右格结果页里的卡片（_CardsGrid 给每张卡钉的 key 前缀）。
+  Finder resultCards() => find.byWidgetPredicate((Widget w) {
+    final Object? key = w.key;
+    return key is ValueKey<String> && key.value.startsWith('note-card-');
+  });
+
+  Finder inResults(Finder of) =>
+      find.descendant(of: find.byType(CalendarListResults), matching: of);
+
   Future<ProviderContainer> pumpCalendar(
     WidgetTester tester, {
     List<String> titles = const <String>[],
@@ -102,26 +114,18 @@ void main() {
     return container;
   }
 
-  testWidgets('日历：左 240 列含篇目、右格恒为详情、可折叠、无筛选与搜索', (WidgetTester tester) async {
+  testWidgets('日历：左 240 列做导航、右格卡片结果页、可折叠、无筛选与搜索', (WidgetTester tester) async {
     final ProviderContainer container = await pumpCalendar(tester);
 
     expect(find.byType(CalendarListColumn), findsOneWidget);
-    // 选中日篇目已搬进左列（无笔记时是空态）；右格恒为 detail，
-    // 不再有独立的「篇目页」组件。
+    // 2026-11-28：左列只放月历 + 列表导航；结果到右侧整格看卡片。
+    expect(find.byType(CalendarListResults), findsOneWidget);
     expect(
-      find.descendant(
-        of: find.byType(CalendarListColumn),
-        matching: find.textContaining('这天没有新建内容'),
-      ),
+      inResults(find.textContaining('这天没有新建内容')),
       findsOneWidget,
-      reason: '篇目区在左列',
+      reason: '空态在右格结果页',
     );
-    expect(find.byType(NoteListRow), findsNothing, reason: '无笔记时无列表行');
-    expect(
-      find.byType(NoteListColumn),
-      findsNothing,
-      reason: '日历列不复用写死了搜索/筛选/新建的笔记列',
-    );
+    expect(resultCards(), findsNothing, reason: '空库时没有卡片');
     expect(
       tester.getSize(find.byType(CalendarListColumn)).width,
       Tokens.noteListWidth,
@@ -191,12 +195,9 @@ void main() {
       canvasTitles: const <String>['乙画布'],
     );
 
-    // 篇目已在**左列**，且不再显示「新建 N 篇」小标题（列表本身就是确数）。
-    Finder dayRows() => find.descendant(
-      of: find.byType(CalendarListColumn),
-      matching: find.byType(NoteListRow),
-    );
-    expect(dayRows(), findsNWidgets(2), reason: '笔记 + 画布两行都在左列');
+    // 篇目在**右格卡片结果页**，且不再显示「新建 N 篇」小标题。
+    Finder dayCards() => resultCards();
+    expect(dayCards(), findsNWidgets(2), reason: '笔记 + 画布两张卡都在右格');
     expect(find.textContaining('新建 2 篇'), findsNothing, reason: '不显示篇数小标题');
     // 二元标记：有内容的那天铺**一整块浅绿圆角方底**；绿点已撤、
     // 也不编码篇数（2026-11-14 用户定「只要这天写了就行」）。
@@ -238,8 +239,8 @@ void main() {
     final Note first = all.firstWhere((Note n) => n.title == '甲笔记');
     await container.read(notesProvider.notifier).saveTitle(first.id, '甲笔记改');
     await tester.pumpAndSettle();
-    expect(find.textContaining('甲笔记改'), findsOneWidget);
-    expect(dayRows(), findsNWidgets(2), reason: '改过的内容仍算今天新建');
+    expect(inResults(find.textContaining('甲笔记改')), findsOneWidget);
+    expect(dayCards(), findsNWidgets(2), reason: '改过的内容仍算今天新建');
 
     // 再加 3 篇（同一天）⇒ 2→5 行，网格标记仍是同一块浅绿底：
     // 二元标记不随篇数变化，篇数由左列列表行数自然表达。
@@ -248,60 +249,57 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(entryFills(), findsOneWidget, reason: '二元标记不随篇数变化');
-    expect(dayRows(), findsNWidgets(5), reason: '左列列表行数如实增长');
+    expect(dayCards(), findsNWidgets(5), reason: '右格卡片数如实增长');
     expect(find.textContaining('新建 5 篇'), findsNothing);
 
-    // 点左列篇目 ⇒ 唯一跳转通道 ⇒ 右格出详情（主从一致）。
-    await tester.tap(find.text('甲笔记改'));
+    // 点右格卡片 ⇒ 唯一跳转通道 ⇒ 右格切成详情（主从一致）。
+    await tester.tap(inResults(find.text('甲笔记改')));
     await tester.pumpAndSettle();
     expect(
       container.read(selectedNoteIdProvider),
       isNotNull,
-      reason: '右格恒为详情：点左列行才出编辑器 / 画布',
+      reason: '点卡片才出编辑器 / 画布',
     );
   });
 
-  testWidgets('日历左列复用列表行：画布行带 72px 鸟瞰、且只读无「更多」', (
-    WidgetTester tester,
-  ) async {
-    // 2026-11-26：日历左列不再自绘 `CalendarDayRow`，直接用 [NoteListRow]
-    // —— 列宽同为 216 可用，所以画布行自动获得与画布页列表一致的整图鸟瞰。
+  testWidgets('右格卡片结果页：画布走几何鸟瞰、只读无「更多」、卡片无墨边', (WidgetTester tester) async {
     await pumpCalendar(
       tester,
       titles: const <String>['甲笔记'],
       canvasTitles: const <String>['乙画布'],
     );
 
-    Finder inCol(Finder of) =>
-        find.descendant(of: find.byType(CalendarListColumn), matching: of);
-
-    expect(inCol(find.byType(NoteListRow)), findsNWidgets(2));
+    expect(resultCards(), findsNWidgets(2));
     expect(
-      inCol(find.byType(CanvasThumbnailView)),
+      inResults(find.byType(CanvasThumbnailView)),
       findsOneWidget,
-      reason: '画布行复用列表行的 72px 鸟瞰（不再是标题旁的小角标）',
+      reason: '画布卡在右格复用缩略图视图',
     );
-    final SizedBox thumbBox = tester.widget<SizedBox>(
-      find
-          .ancestor(
-            of: inCol(find.byType(CanvasThumbnailView)),
-            matching: find.byType(SizedBox),
-          )
-          .first,
-    );
-    expect(thumbBox.height, 72, reason: '与笔记列表同高');
 
-    // 只读：日历行不传删除 / 收藏 ⇒ 没有「···」入口。
-    expect(
-      inCol(find.byTooltip('更多')),
-      findsNothing,
-      reason: '日历页只读，行内无条目菜单',
+    Finder cardBorders() => find.descendant(
+      of: find.byWidgetPredicate((Widget w) {
+        final Object? key = w.key;
+        return key is ValueKey<String> && key.value.startsWith('note-card-');
+      }),
+      matching: find.byWidgetPredicate((Widget w) {
+        if (w is! DecoratedBox || w.decoration is! BoxDecoration) return false;
+        return (w.decoration as BoxDecoration).border != null;
+      }),
     );
+    expect(cardBorders(), findsNothing, reason: '日历只读结果卡的墨边太重');
+
+    // 只读：不传删除 / 收藏 ⇒ 卡片上没有「···」入口，也没有写日记。
+    expect(find.byTooltip('更多'), findsNothing, reason: '日历页只读');
+    expect(find.byTooltip('写日记'), findsNothing, reason: '日历页只读');
   });
 
   testWidgets('空态：没有新建内容（文案同时涵盖笔记与画布）', (WidgetTester tester) async {
     await pumpCalendar(tester);
-    expect(find.textContaining('这天没有新建内容'), findsOneWidget);
+    expect(
+      inResults(find.textContaining('这天没有新建内容')),
+      findsOneWidget,
+      reason: '空态在右格结果页',
+    );
   });
 
   testWidgets('今天：选中态也保留纯绿字 + 1.5px 绿描边', (WidgetTester tester) async {
@@ -409,5 +407,753 @@ void main() {
       DateTime(now.year, now.month),
     );
     expect(container.read(calendarSelectionProvider).selected, today);
+  });
+
+  testWidgets('分组区：无智能列表，24px 留白，标题可折叠、子行无箭头、内置三类顺序固定', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pumpCalendar(tester);
+
+    expect(find.text('智能列表'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('calendar_section_smart')),
+      findsNothing,
+    );
+    for (final String key in <String>[
+      'calendar_list_today',
+      'calendar_list_recent7',
+      'calendar_list_favorites',
+    ]) {
+      expect(find.byKey(ValueKey<String>(key)), findsNothing);
+    }
+    expect(
+      find.descendant(
+        of: find.byType(CalendarListColumn),
+        matching: find.byWidgetPredicate(
+          (Widget w) =>
+              w is SizedBox && w.width == null && w.height == Tokens.spaceXl,
+        ),
+      ),
+      findsOneWidget,
+      reason: '月历与分类之间是 24px 日式留白，不是日记内容位',
+    );
+
+    expect(find.text('我的分组'), findsOneWidget);
+    final Finder work = find.byKey(
+      const ValueKey<String>('calendar_list_group_工作'),
+    );
+    final Finder life = find.byKey(
+      const ValueKey<String>('calendar_list_group_生活'),
+    );
+    final Finder reading = find.byKey(
+      const ValueKey<String>('calendar_list_group_阅读'),
+    );
+    expect(work, findsOneWidget);
+    expect(life, findsOneWidget);
+    expect(reading, findsOneWidget);
+    for (final Finder row in <Finder>[work, life, reading]) {
+      expect(
+        find.descendant(of: row, matching: find.text('0')),
+        findsOneWidget,
+        reason: '内置 0 篇仍露，淡墨 0 且可点',
+      );
+    }
+    expect(tester.getRect(work).top, lessThan(tester.getRect(life).top));
+    expect(
+      tester.getRect(life).top,
+      lessThan(tester.getRect(reading).top),
+      reason: '固定顺序：工作 → 生活 → 阅读',
+    );
+    expect(
+      tester.getRect(life).top - tester.getRect(work).bottom,
+      closeTo(Tokens.spaceXs, 1),
+      reason: '每行之间留一档呼吸',
+    );
+
+    final Rect headerText = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('calendar_section_groups')),
+        matching: find.text('我的分组'),
+      ),
+    );
+    final Rect childText = tester.getRect(
+      find.descendant(of: work, matching: find.text('#工作')),
+    );
+    expect(
+      childText.left - headerText.left,
+      closeTo(Tokens.spaceSm, 1),
+      reason: '子行标题比分组标题右移一档',
+    );
+
+    const ValueKey<String> sectionKey = ValueKey<String>(
+      'calendar_section_groups',
+    );
+    final Semantics header = tester.widget<Semantics>(find.byKey(sectionKey));
+    expect(header.properties.button, isTrue, reason: '分区标题自己可折叠');
+    expect(header.properties.expanded, isTrue);
+    expect(
+      find.descendant(
+        of: find.byKey(sectionKey),
+        matching: find.byType(RotatedBox),
+      ),
+      findsOneWidget,
+      reason: '分区标题带折叠箭头',
+    );
+    for (final Finder row in <Finder>[work, life, reading]) {
+      expect(
+        find.descendant(of: row, matching: find.byType(RotatedBox)),
+        findsNothing,
+        reason: '子行是叶子，不画折叠箭头',
+      );
+    }
+
+    await tester.tap(find.text('我的分组'));
+    await tester.pumpAndSettle();
+    expect(work, findsNothing, reason: '点标题可把整个分类区折起来');
+    await tester.tap(find.text('我的分组'));
+    await tester.pumpAndSettle();
+    expect(work, findsOneWidget);
+    expect(life, findsOneWidget);
+    expect(reading, findsOneWidget);
+
+    await tester.tap(work);
+    await tester.pumpAndSettle();
+    final CalendarListTarget target = container.read(
+      calendarListTargetProvider,
+    );
+    expect(target.kind, CalendarListKind.tag);
+    expect(target.tag, '工作');
+    expect(resultCards(), findsNothing);
+    expect(
+      inResults(find.textContaining('这里还没有内容')),
+      findsOneWidget,
+      reason: '点空的内置分组进右格空态',
+    );
+  });
+
+  testWidgets('分组区标题：悬浮才露出「+」，带悬浮提示，点它就地新建分组', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pumpCalendar(tester);
+
+    // ⚠️ 不能 `find.byTooltip`：`material_ui` 自带一份 `Tooltip`（不是 SDK
+    // `flutter/material` 的那个类），而已这里开了 `excludeFromSemantics`
+    // ⇒ 没有 `RawTooltip` 语义可供 byTooltip 匹配，一律查不到。按 message 直查。
+    Finder addTooltip() => find.byWidgetPredicate(
+      (Widget w) => w is Tooltip && w.message == '新建分组',
+    );
+
+    expect(find.byType(tabler.Plus), findsNothing, reason: '不悬浮时不露「+」');
+    expect(addTooltip(), findsNothing, reason: '不露就没有提示');
+
+    // 手动派发鼠标移动（驱动 MouseRegion.onEnter）——须先 addPointer 登记指针。
+    final Offset at = tester.getCenter(find.text('我的分组'));
+    final TestPointer pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.addPointer(location: at));
+    await tester.sendEventToBinding(pointer.hover(at));
+    await tester.pump();
+    expect(find.byType(tabler.Plus), findsOneWidget, reason: '悬浮才露出「+」');
+    expect(
+      addTooltip(),
+      findsOneWidget,
+      reason: '「+」只有图标，必须有悬浮提示说明用途',
+    );
+
+    // 鼠标移开 ⇒ 「+」收回去，不留残影。
+    await tester.sendEventToBinding(pointer.hover(const Offset(4, 4)));
+    await tester.pump();
+    expect(find.byType(tabler.Plus), findsNothing);
+    expect(addTooltip(), findsNothing);
+
+    await tester.sendEventToBinding(pointer.hover(at));
+    await tester.pump();
+    await tester.tap(find.byType(tabler.Plus));
+    await tester.pumpAndSettle();
+    // 输入框在日历左列里（页面别处还有 AI 问答框，得按列限定）。
+    Finder newCategoryInput() => find.descendant(
+      of: find.byType(CalendarListColumn),
+      matching: find.byType(TextField),
+    );
+    expect(newCategoryInput(), findsOneWidget, reason: '就地一行输入框');
+
+    await tester.enterText(newCategoryInput(), '项目');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(newCategoryInput(), findsNothing, reason: '建完就收输入框');
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_group_项目')),
+      findsOneWidget,
+      reason: '新分组进「我的分组」段（0 篇也露）',
+    );
+    expect(container.read(customCategoriesProvider), contains('项目'));
+    expect(
+      container
+          .read(calendarListSummaryProvider)
+          .groups
+          .map((CalendarTagStat s) => s.tag),
+      contains('项目'),
+    );
+    expect(
+      container.read(calendarListSummaryProvider).tags,
+      isEmpty,
+      reason: '分组不是标签：它不进「标签」段',
+    );
+
+    // 重名 / 内置名不再建（内置三项是固定分类）。
+    expect(
+      container.read(customCategoriesProvider.notifier).add('项目'),
+      isFalse,
+    );
+    expect(
+      container.read(customCategoriesProvider.notifier).add('工作'),
+      isFalse,
+    );
+  });
+
+  testWidgets('标签段：标签云铺满宽度（一排多枚）、不缩进、宽度跟着名字走', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲灵感', '乙资料'],
+    );
+    final List<Note> all = container.read(notesProvider).value!;
+    await container.read(notesProvider.notifier).saveTags(
+      all.firstWhere((Note n) => n.title == '甲灵感').id,
+      const <String>['灵感'],
+    );
+    await container.read(notesProvider.notifier).saveTags(
+      all.firstWhere((Note n) => n.title == '乙资料').id,
+      const <String>['资料'],
+    );
+    await tester.pumpAndSettle();
+
+    // ⚠️ 只用**两枚短标签**：标签按「最近使用 → 条数 → 名称」排，位置与顺序
+    // 有关；掺进长名字 / 第三枚会让"同一排""左缘"这类几何断言随排序漂移。
+    // 长名字的截断单独一个用例（下面那条）。
+    final Finder idea = find.byKey(
+      const ValueKey<String>('calendar_list_tag_灵感'),
+    );
+    final Finder doc = find.byKey(
+      const ValueKey<String>('calendar_list_tag_资料'),
+    );
+    expect(idea, findsOneWidget, reason: '标签段的名字是小标签');
+    expect(doc, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_tag_工作')),
+      findsNothing,
+      reason: '分组有自己的一行（calendar_list_group_工作），不在标签云里',
+    );
+
+    // ① **不是一行一个**：两枚短标签落在同一排（top 相同）。
+    expect(
+      tester.getRect(idea).top,
+      closeTo(tester.getRect(doc).top, 0.5),
+      reason: '标签云：短的并排铺满，不各占一行',
+    );
+
+    // ② **不缩进**：标签左缘 = 「标签」标题折叠箭头的左缘（2026-11-28 用户定）。
+    final Rect chevron = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('calendar_section_tags')),
+        matching: find.byType(RotatedBox),
+      ),
+    );
+    final double chipLeft = <double>[
+      tester.getRect(idea).left,
+      tester.getRect(doc).left,
+    ].reduce((double a, double b) => a < b ? a : b);
+    expect(
+      chipLeft,
+      closeTo(chevron.left, 0.5),
+      reason: '标签从折叠图标那一列开始，不吃子行缩进',
+    );
+    expect(
+      chipLeft,
+      lessThan(tester.getRect(find.text('#工作')).left),
+      reason: '分组行仍缩进一档，两者左缘刻意不等',
+    );
+
+    // ③ 宽度跟着名字走：都只包住「#名字 + 篇数」，没铺满整列。
+    final double columnWidth = tester
+        .getSize(find.byType(CalendarListColumn))
+        .width;
+    for (final Finder chip in <Finder>[idea, doc]) {
+      expect(
+        tester.getSize(chip).width,
+        lessThan(columnWidth / 3),
+        reason: '小标签不拉成整行',
+      );
+    }
+
+    // ④ 底色是**原色淡染**：色相一致于蓝 / 绿 / 黄三选一。
+    final Material chip = tester.widget<Material>(
+      find.descendant(of: idea, matching: find.byType(Material)).first,
+    );
+    final Color fill = chip.color!;
+    expect(fill.a, closeTo(0.20, 0.01), reason: '亮色 20% 淡染，不烤实');
+    expect(
+      <Color>[
+        Bauhaus.blue(Brightness.light),
+        Bauhaus.green(Brightness.light),
+        Bauhaus.yellow(Brightness.light),
+      ],
+      contains(fill.withValues(alpha: 1)),
+      reason: '红不入标签调色板（删除语义）',
+    );
+
+    // ⑤ 点标签照样切右格目标（同一批 key，交互不变）。
+    await tester.ensureVisible(idea);
+    await tester.tap(idea);
+    await tester.pumpAndSettle();
+    final CalendarListTarget target = container.read(
+      calendarListTargetProvider,
+    );
+    expect(target.kind, CalendarListKind.tag);
+    expect(target.tag, '灵感');
+    expect(inResults(find.text('甲灵感')), findsOneWidget);
+  });
+
+  testWidgets('超长标签名：撑满可用宽就截断，绝不撑破 240 列', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲长名'],
+    );
+    final List<Note> all = container.read(notesProvider).value!;
+    await container.read(notesProvider.notifier).saveTags(
+      all.first.id,
+      const <String>['一个非常非常长的标签名字'],
+    );
+    await tester.pumpAndSettle();
+
+    final Finder chip = find.byKey(
+      const ValueKey<String>('calendar_list_tag_一个非常非常长的标签名字'),
+    );
+    expect(chip, findsOneWidget);
+    final Rect column = tester.getRect(find.byType(CalendarListColumn));
+    final Rect chipRect = tester.getRect(chip);
+    expect(
+      chipRect.right,
+      lessThanOrEqualTo(column.right + 0.5),
+      reason: '再长的标签也不撑破 240 列',
+    );
+    expect(
+      chipRect.left,
+      greaterThanOrEqualTo(column.left),
+      reason: '也不向左溢出',
+    );
+  });
+
+  testWidgets('新建分组输入框：空着点外部就收起，已输入则留着不误建', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pumpCalendar(tester);
+
+    // 输入框在日历左列里（页面别处还有 AI 问答框，得按列限定）。
+    Finder input() => find.descendant(
+      of: find.byType(CalendarListColumn),
+      matching: find.byType(TextField),
+    );
+    // 右格空态文案：非交互，拿来当"外部"落点。
+    final Finder outside = inResults(find.textContaining('这天没有新建内容'));
+
+    final Offset at = tester.getCenter(find.text('我的分组'));
+    final TestPointer pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.addPointer(location: at));
+    await tester.sendEventToBinding(pointer.hover(at));
+    await tester.pump();
+
+    // ① 打开后**什么都没打**就点外部 ⇒ 自己收起（用户报的正是这一条）。
+    await tester.tap(find.byType(tabler.Plus));
+    await tester.pumpAndSettle();
+    expect(input(), findsOneWidget);
+    await tester.tap(outside);
+    await tester.pumpAndSettle();
+    expect(input(), findsNothing, reason: '空着点外部自动关闭');
+
+    // ② 打了字再点外部 ⇒ 留着（分组没有删除入口，误点不该落盘），Esc 才丢弃。
+    await tester.sendEventToBinding(pointer.hover(at));
+    await tester.pump();
+    await tester.tap(find.byType(tabler.Plus));
+    await tester.pumpAndSettle();
+    await tester.enterText(input(), '项目');
+    await tester.tap(outside);
+    await tester.pumpAndSettle();
+    expect(input(), findsOneWidget, reason: '有字不关');
+    expect(
+      tester.widget<TextField>(input()).controller!.text,
+      '项目',
+      reason: '打的字不能被点外部吞掉',
+    );
+    expect(container.read(customCategoriesProvider), isNot(contains('项目')));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(input(), findsNothing, reason: 'Esc 丢弃');
+    expect(container.read(customCategoriesProvider), isNot(contains('项目')));
+  });
+
+  testWidgets('分组右键：自建分组可删（名字落回标签段），内置三项无菜单', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲项目'],
+    );
+    final List<Note> all = container.read(notesProvider).value!;
+    // 笔记上打了「项目」标签 + 又把它建成同名分组 ⇒ 只露分组行。
+    await container.read(notesProvider.notifier).saveTags(
+      all.first.id,
+      const <String>['项目'],
+    );
+    container.read(customCategoriesProvider.notifier).add('项目');
+    container.read(customCategoriesProvider.notifier).add('临时');
+    await tester.pumpAndSettle();
+
+    final Finder project = find.byKey(
+      const ValueKey<String>('calendar_list_group_项目'),
+    );
+    expect(project, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_tag_项目')),
+      findsNothing,
+      reason: '同名标签先归分组',
+    );
+
+    // ① 右键自建分组 ⇒ 出「删除分组」（红字 = 删除语义），点了**还要二次确认**。
+    await tester.tap(project, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuItem<String>), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(PopupMenuItem<String>),
+        matching: find.text('删除分组'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('删除分组'));
+    await tester.pumpAndSettle();
+    // 确认框：标题也叫「删除分组」，正文说明"只删结构、不动标签"。
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.textContaining('笔记上的标签不受影响'), findsOneWidget);
+    expect(
+      container.read(customCategoriesProvider),
+      contains('项目'),
+      reason: '还没确认，先不能删',
+    );
+
+    // 取消 ⇒ 分组留着。
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(container.read(customCategoriesProvider), contains('项目'));
+    expect(project, findsOneWidget);
+
+    // 再来一次并确认 ⇒ 真的删掉。
+    await tester.tap(project, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除分组'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+    expect(container.read(customCategoriesProvider), isNot(contains('项目')));
+    expect(project, findsNothing, reason: '删掉后从「我的分组」消失');
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_group_工作')),
+      findsOneWidget,
+      reason: '内置三项不受影响',
+    );
+    // 笔记上的标签没被删 ⇒ 名字落回「标签」段继续可用。
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_tag_项目')),
+      findsOneWidget,
+      reason: '删分组只删结构入口，不动笔记上的标签',
+    );
+
+    // ② 内置三项没有右键菜单（没有可删的东西）。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('calendar_list_group_工作')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuItem<String>), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+
+    // ③ 删掉的正是右格目标时，目标退回当天（不停在已不存在的分组上）。
+    final Finder custom = find.byKey(
+      const ValueKey<String>('calendar_list_group_临时'),
+    );
+    await tester.tap(custom);
+    await tester.pumpAndSettle();
+    expect(container.read(calendarListTargetProvider).tag, '临时');
+
+    await tester.tap(custom, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除分组'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(calendarListTargetProvider).kind,
+      CalendarListKind.day,
+      reason: '目标分组被删 ⇒ 右格回当天',
+    );
+  });
+
+  testWidgets('空库：左侧只有固定分组，空态只在右格结果页', (WidgetTester tester) async {
+    await pumpCalendar(tester);
+
+    expect(find.text('智能列表'), findsNothing);
+    expect(find.text('我的分组'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_group_工作')),
+      findsOneWidget,
+    );
+    expect(find.byType(CalendarListResults), findsOneWidget);
+    expect(inResults(find.textContaining('这天没有新建内容')), findsOneWidget);
+  });
+
+  testWidgets('分组与标签分家：自由标签在标签段且按最近使用排序', (WidgetTester tester) async {
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲未归组', '乙工作', '丙灵感', '丁项目'],
+    );
+    final List<Note> all = container.read(notesProvider).value!;
+    final Note work = all.firstWhere((Note n) => n.title == '乙工作');
+    final Note idea = all.firstWhere((Note n) => n.title == '丙灵感');
+    final Note project = all.firstWhere((Note n) => n.title == '丁项目');
+    await container.read(notesProvider.notifier).saveTags(
+      work.id,
+      const <String>['工作'],
+    );
+    await container.read(notesProvider.notifier).saveTags(
+      idea.id,
+      const <String>['灵感'],
+    );
+    await container.read(notesProvider.notifier).saveTags(
+      project.id,
+      const <String>['项目'],
+    );
+    // 最近一次编辑把「灵感」顶到自定义分类首位，不靠创建顺序猜。
+    await container.read(notesProvider.notifier).saveTitle(idea.id, '丙灵感改');
+    await tester.pumpAndSettle();
+
+    final CalendarListSummary summary = container.read(
+      calendarListSummaryProvider,
+    );
+    expect(summary.groups.map((CalendarTagStat s) => s.tag), <String>[
+      '工作',
+      '生活',
+      '阅读',
+    ], reason: '内置三项是固定的分组');
+    expect(summary.tags.map((CalendarTagStat s) => s.tag), <String>[
+      '灵感',
+      '项目',
+    ], reason: '自由标签按最近使用 → 条数 → 名称排，且不混进分组');
+
+    // 2026-11-29 用户定：**没有「未分类」这一行**（派生补集不是结构）。
+    expect(
+      find.text('未分类'),
+      findsNothing,
+      reason: '未分类已撤：分组段只放用户建的结构',
+    );
+
+    final Finder workRow = find.byKey(
+      const ValueKey<String>('calendar_list_group_工作'),
+    );
+    final Finder ideaRow = find.byKey(
+      const ValueKey<String>('calendar_list_tag_灵感'),
+    );
+    expect(workRow, findsOneWidget);
+    expect(ideaRow, findsOneWidget);
+
+    await tester.ensureVisible(workRow);
+    await tester.tap(workRow);
+    await tester.pumpAndSettle();
+    final CalendarListTarget target = container.read(
+      calendarListTargetProvider,
+    );
+    expect(target.kind, CalendarListKind.tag);
+    expect(target.tag, '工作');
+    expect(resultCards(), findsOneWidget);
+    expect(inResults(find.text('乙工作')), findsOneWidget);
+
+    await tester.ensureVisible(ideaRow);
+    await tester.tap(ideaRow);
+    await tester.pumpAndSettle();
+    expect(
+      container.read(calendarListTargetProvider).tag,
+      '灵感',
+      reason: '自定义分类也走同一条右格结果通道',
+    );
+    expect(resultCards(), findsOneWidget);
+    expect(inResults(find.text('丙灵感改')), findsOneWidget);
+  });
+
+  testWidgets('标签超过 10 条才出「查看全部」，点开后全列', (WidgetTester tester) async {
+    const ValueKey<String> showAllKey = ValueKey<String>(
+      'calendar_list_show_all_tags',
+    );
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: <String>[for (int i = 0; i < 10; i++) '甲$i'],
+    );
+    final List<Note> all = container.read(notesProvider).value!;
+    for (int i = 0; i < 10; i++) {
+      final Note note = all.firstWhere((Note n) => n.title == '甲$i');
+      await container.read(notesProvider.notifier).saveTags(note.id, <String>[
+        '标签$i',
+      ]);
+    }
+    await tester.pumpAndSettle();
+
+    // skipOffstage:false —— 滚动区外的行也要算；这里只数「标签」段的行
+    // （分组段的 key 是 calendar_list_group_*，不混进来）。
+    Finder tagRows() => find.byWidgetPredicate((Widget w) {
+      final Object? key = w.key;
+      return w is Semantics &&
+          key is ValueKey<String> &&
+          key.value.startsWith('calendar_list_tag_');
+    }, skipOffstage: false);
+
+    expect(tagRows(), findsNWidgets(10));
+    expect(find.byKey(showAllKey), findsNothing, reason: '10 条时不需要查看全部');
+
+    final Note extra = await container
+        .read(notesProvider.notifier)
+        .createNote();
+    await container.read(notesProvider.notifier).saveTitle(extra.id, '甲10');
+    await container.read(notesProvider.notifier).saveTags(
+      extra.id,
+      const <String>['标签10'],
+    );
+    await tester.pumpAndSettle();
+    expect(tagRows(), findsNWidgets(10), reason: '第 11 条先收起');
+    expect(find.byKey(showAllKey), findsOneWidget);
+
+    final Finder showAll = find.byKey(showAllKey);
+    await tester.ensureVisible(showAll);
+    await tester.pumpAndSettle();
+    await tester.tap(showAll);
+    await tester.pumpAndSettle();
+    expect(tagRows(), findsNWidgets(11), reason: '展开后 11 条自由标签');
+    expect(find.text('收起'), findsOneWidget);
+  });
+
+  testWidgets('同名标签归分组：标签段不再重复露一次', (WidgetTester tester) async {
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲笔记'],
+    );
+    final List<Note> all = container.read(notesProvider).value!;
+    final Note note = all.first;
+    // 「经营」既是笔记上的标签，又被用户建成同名分组 ⇒ 只在分组段出现。
+    await container.read(notesProvider.notifier).saveTags(
+      note.id,
+      const <String>['经营'],
+    );
+    container.read(customCategoriesProvider.notifier).add('经营');
+    await tester.pumpAndSettle();
+
+    final CalendarListSummary summary = container.read(
+      calendarListSummaryProvider,
+    );
+    expect(
+      summary.groups
+          .where((CalendarTagStat s) => s.tag == '经营')
+          .map((CalendarTagStat s) => s.count),
+      <int>[1],
+      reason: '同名分组吸收该标签的篇数',
+    );
+    expect(
+      summary.tags.map((CalendarTagStat s) => s.tag),
+      isNot(contains('经营')),
+      reason: '标签段不重复露同名标签',
+    );
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_group_经营')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('calendar_list_tag_经营')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('点卡片进编辑，面包屑回结果页', (WidgetTester tester) async {
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲笔记'],
+    );
+
+    await tester.tap(inResults(find.text('甲笔记')));
+    await tester.pumpAndSettle();
+    expect(container.read(selectedNoteIdProvider), isNotNull);
+    expect(find.byType(CalendarListResults), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('calendar_result_breadcrumb')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('calendar_result_breadcrumb')),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(selectedNoteIdProvider), isNull);
+    expect(find.byType(CalendarListResults), findsOneWidget);
+  });
+
+  testWidgets('分组结果页右键卡片：移出分组（只读页唯一的写入口）', (WidgetTester tester) async {
+    // 2026-11-29 用户定：取消归组的入口放在**分组内**。日历右格仍是只读页，
+    // 只开这一条结构动作；内容（标题 / 正文）一个字不写。
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲工作'],
+    );
+    final Note work = container
+        .read(notesProvider)
+        .value!
+        .firstWhere((Note n) => n.title == '甲工作');
+    await container.read(notesProvider.notifier).saveTags(work.id, <String>[
+      '工作',
+    ]);
+    await tester.pumpAndSettle();
+
+    // 进「工作」分组。
+    final Finder workRow = find.byKey(
+      const ValueKey<String>('calendar_list_group_工作'),
+    );
+    await tester.ensureVisible(workRow);
+    await tester.tap(workRow);
+    await tester.pumpAndSettle();
+    expect(inResults(find.text('甲工作')), findsOneWidget);
+
+    // 右键卡片 ⇒ 一条「移出「工作」」。
+    await tester.tap(
+      inResults(find.text('甲工作')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('移出「工作」'), findsOneWidget);
+
+    await tester.tap(find.text('移出「工作」'));
+    await tester.pumpAndSettle();
+
+    expect(
+      container.read(notesProvider).value!.firstWhere(
+        (Note n) => n.id == work.id,
+      ).tags,
+      isEmpty,
+      reason: '移出后不再带分组名',
+    );
+    expect(
+      inResults(find.text('甲工作')),
+      findsNothing,
+      reason: '这篇已不在该分组 ⇒ 结果页随之清掉',
+    );
   });
 }

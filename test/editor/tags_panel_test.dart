@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/app/providers.dart';
 import 'package:sinan/src/data/database.dart';
 import 'package:sinan/src/data/note_store.dart';
+import 'package:sinan/src/data/settings_store.dart';
 import 'package:sinan/src/editor/panels/tags_panel.dart';
 import 'package:sinan/src/domain/note.dart';
 import 'package:sinan/src/theme/app_float_surface.dart';
@@ -29,6 +30,8 @@ void main() {
     final ProviderContainer container = ProviderContainer(
       overrides: [
         noteStoreProvider.overrideWithValue(store),
+        // 自建分组名单存在 settings 表里（标签面板的建议池要读它）。
+        settingsStoreProvider.overrideWithValue(SettingsStore(db)),
       ],
     );
     addTearDown(container.dispose);
@@ -70,9 +73,7 @@ void main() {
     expect(store.noteById(note.id)!.tags, <String>['工作法']);
   });
 
-  testWidgets('建议池按空间隔离：画布面板不建议文档的标签', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('建议池按空间隔离：画布面板不建议文档的标签', (WidgetTester tester) async {
     // 2026-11-21 用户定：组件 UI 共用、**数据各自**。画布标签面板的
     // "现有标签"只该来自画布笔记，不能冒出文档那套。
     final Database db = sqlite3.openInMemory();
@@ -80,7 +81,10 @@ void main() {
     AppDatabase.migrateForTesting(db);
     final NoteStore store = NoteStore(db);
     final ProviderContainer container = ProviderContainer(
-      overrides: [noteStoreProvider.overrideWithValue(store)],
+      overrides: [
+        noteStoreProvider.overrideWithValue(store),
+        settingsStoreProvider.overrideWithValue(SettingsStore(db)),
+      ],
     );
     addTearDown(container.dispose);
 
@@ -96,19 +100,46 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          home: Scaffold(
-            body: TagsPanel(noteId: canvas.id),
-          ),
+          home: Scaffold(body: TagsPanel(noteId: canvas.id)),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(find.text('画布标签乙'), findsOneWidget, reason: '画布空间的标签要出现');
-    expect(
-      find.text('文档标签'),
-      findsNothing,
-      reason: '文档标签不能出现在画布面板的建议里',
+    expect(find.text('文档标签'), findsNothing, reason: '文档标签不能出现在画布面板的建议里');
+  });
+
+  testWidgets('日历里建的分组进建议池：0 篇也能一键挂到笔记上', (WidgetTester tester) async {
+    final Database db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    AppDatabase.migrateForTesting(db);
+    final NoteStore store = NoteStore(db);
+    final ProviderContainer container = ProviderContainer(
+      overrides: [
+        noteStoreProvider.overrideWithValue(store),
+        settingsStoreProvider.overrideWithValue(SettingsStore(db)),
+      ],
     );
+    addTearDown(container.dispose);
+
+    final Note note = await container.read(notesProvider.notifier).createNote();
+    // 分组是用户显式建的，还没挂任何笔记 ⇒ 只能靠这条名单进建议池。
+    container.read(customCategoriesProvider.notifier).add('项目');
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(body: TagsPanel(noteId: note.id)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('项目'), findsOneWidget, reason: '自建分组要出现在建议池');
+    await tester.tap(find.text('项目'));
+    await tester.pumpAndSettle();
+    expect(store.noteById(note.id)!.tags, <String>['项目']);
   });
 }
