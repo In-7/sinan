@@ -40,6 +40,7 @@ class AppIconButton extends StatefulWidget {
     this.width,
     this.iconSize = Tokens.iconSm,
     this.focusNode,
+    this.accent,
   });
 
   /// 图标。**不要传 `color`**——色由本件单点下发。
@@ -63,6 +64,17 @@ class AppIconButton extends StatefulWidget {
   /// 外部焦点节点（可选）。列表头「⌕」用它：搜索收起后把焦点还回这枚钮。
   /// 不传 ⇒ 内部自建并自管生命周期。
   final FocusNode? focusNode;
+
+  /// **身份点缀色**（默认 `null` ⇒ `onSurfaceVariant`）。
+  ///
+  /// 只有"这枚钮要**长期自证身份**"时才传（目前仅 AI 折叠钮传 `primary`）。
+  /// 为什么留这个口子、而不是让调用点自己给图标传 `color`：色源必须仍在本件
+  /// —— 传进来的色照样走 [AppTheme.disabledInk] 降档（SVG / tabler 的
+  /// `colorFilter` 坑：调用点直接钉色会绕过禁用态，窄窗下图标保持全强度）。
+  ///
+  /// ⚠️ 不要拿它表达**状态**（开 / 选 / 悬停）：状态一律走热区底 + 焦点环，
+  /// 否则又会回到"同一排里两档灰"的老问题（2026-10-26）。
+  final Color? accent;
 
   @override
   State<AppIconButton> createState() => _AppIconButtonState();
@@ -88,11 +100,11 @@ class _AppIconButtonState extends State<AppIconButton> {
     final Brightness b = theme.brightness;
     final bool enabled = widget.onPressed != null;
 
-    // **色源单点**：常驻 `onSurfaceVariant`（PC 观感的次级墨色），禁用降一档。
+    // **色源单点**：常驻 `onSurfaceVariant`（PC 观感的次级墨色）或调用点声明的
+    // [accent]（身份点缀，见字段注释），禁用一律降一档。
     // 既不靠 IconButton 的组件下发，也不让调用点硬编码——宿主统一即色统一。
-    final Color ink = enabled
-        ? theme.colorScheme.onSurfaceVariant
-        : AppTheme.disabledInk(theme.colorScheme.onSurfaceVariant);
+    final Color base = widget.accent ?? theme.colorScheme.onSurfaceVariant;
+    final Color ink = enabled ? base : AppTheme.disabledInk(base);
     final Color bg = (_hover && enabled)
         ? AppTheme.hoverOverlay(b)
         : Colors.transparent;

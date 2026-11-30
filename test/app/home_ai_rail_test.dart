@@ -224,6 +224,21 @@ void main() {
       isNull,
       reason: '窄窗禁用 AI 面板',
     );
+    // 主题色也必须跟着**降档**：调用点直接给图标钉色会绕过 disabledInk，
+    // 窄窗下它就会是全强度的蓝（"禁用但最显眼"）。
+    final Color primary = Theme.of(
+      tester.element(find.byType(AppIconButton).first),
+    ).colorScheme.primary;
+    expect(
+      tester
+          .widget<IconTheme>(
+            find.descendant(of: ai, matching: find.byType(IconTheme)).first,
+          )
+          .data
+          .color,
+      AppTheme.disabledInk(primary),
+      reason: '禁用态应降一档，而不是保持全强度主题色',
+    );
 
     // 命令层仍只翻布尔（不判宽度）⇒ 外壳负责立刻复位，避免拖宽后突然弹出。
     container.read(aiPanelOpenProvider.notifier).open();
@@ -275,5 +290,41 @@ void main() {
       reason: '不再降级浮层',
     );
     expect(tester.getSize(slot).width, 0, reason: '右栏收起');
+  });
+
+  testWidgets('AI 入口的身份：主题色 + 20 档（不是次级墨色 / 18 档）', (
+    WidgetTester tester,
+  ) async {
+    setSurfaceSize(tester, 1400, 900);
+    mockWindowManager(tester);
+    final ProviderContainer container = buildContainer();
+    await tester.pumpWidget(app(container));
+    await tester.pumpAndSettle();
+
+    final Finder btn = find
+        .ancestor(
+          of: find.byTooltip('收起 AI 面板'),
+          matching: find.byType(AppIconButton),
+        )
+        .first;
+    final AppIconButton widget = tester.widget<AppIconButton>(btn);
+    // 18 档下气泡墨迹只有 13.5×10.5（左邻 panel-left ≈15.4 见方）⇒ 小一圈，
+    // 这是"看着轻"的真正原因；20 档实得 15×11.7 才齐平。
+    expect(widget.iconSize, Tokens.iconMdSm);
+    expect(
+      widget.accent,
+      isNotNull,
+      reason: 'AI 是这一排唯一的"入口"，要自证身份；落回 onSurfaceVariant 就没这层意思了',
+    );
+
+    final ColorScheme scheme = Theme.of(tester.element(btn)).colorScheme;
+    expect(widget.accent, scheme.primary, reason: '身份色 = 主题色（用户 2026-11-30 定）');
+
+    // 真正下发到 tabler 图标的那层 IconTheme（经 AppIconTheme 桥取色 / 取尺寸）。
+    final IconTheme it = tester.widget<IconTheme>(
+      find.descendant(of: btn, matching: find.byType(IconTheme)).first,
+    );
+    expect(it.data.color, scheme.primary);
+    expect(it.data.size, Tokens.iconMdSm);
   });
 }

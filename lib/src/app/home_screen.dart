@@ -919,9 +919,16 @@ class SidebarCollapseButton extends ConsumerWidget {
 /// 标题栏**右缘**的「折叠 / 展开 **AI 面板**」钮（2026-11-24 用户定：与左侧
 /// [SidebarCollapseButton] 对称，固定位置不随面板开合移动）。
 ///
-/// 与左侧折叠钮同规格：[AppIconButton] + [Tokens.headerActionSize] 热区 +
-/// [Tokens.iconSm] 图标。点按切 [aiPanelOpenProvider]——与标题栏「问笔记」
-/// 共用这一个布尔（单一真相源）。
+/// **图标与用色 2026-11-30 用户定：`message-chatbot` + 主题色 + 20 档。**
+/// 这是 AI 面板**唯一的开合入口**，也是"AI 在哪"的唯一线索 ⇒ 用图形与颜色自证
+/// 身份，比几何镜像更值得（左钮仍走 panel-left，两者只在位置上对称、不再同款）。
+///
+/// 尺寸账：气泡墨迹在 24 画板里是 **18 宽 × 14 高** ⇒ 20 档实得 15 × 11.7、
+/// 描边 1.25px；18 档只有 13.5 × 10.5，比左侧 Fluent 那枚（≈15.4 见方）小一圈
+/// ——**"看着轻"的根因是光学尺寸不齐，不是缺颜色**。24 档只把气泡拉宽到 18、
+/// 高度仍是 14（在 28 热区里只剩 5px 边），故取 20 档（[Tokens.iconMdSm]）。
+/// 与设置 / 画布 / 命令面板的 `Sparkles` 分工：那边是"AI 能力"的分类标，
+/// 这边是"能对话"的入口，不再共用一枚。
 class AiCollapseButton extends ConsumerWidget {
   const AiCollapseButton({super.key});
 
@@ -931,7 +938,13 @@ class AiCollapseButton extends ConsumerWidget {
         MediaQuery.sizeOf(context).width >= Tokens.askRailBreakpoint;
     final bool open = ref.watch(aiPanelOpenProvider);
     return AppIconButton(
-      icon: CustomIcons.panelRight(size: Tokens.iconSm),
+      // 尺寸交给容器（[AppIconButton.iconSize] 经 AppIconTheme 转发给 tabler）：
+      // 不写 height/width，改档位只改一处。
+      icon: const tabler.MessageChatbot(strokeWidth: 1.5),
+      iconSize: Tokens.iconMdSm,
+      // 主题色 = 身份点缀（[AppIconButton.accent]）：这一排里只有 AI 是"入口"。
+      // 禁用（窄窗）仍由 AppIconButton 走 disabledInk，不在这里分叉。
+      accent: Theme.of(context).colorScheme.primary,
       tooltip: railFits
           ? (open ? '收起 AI 面板' : '展开 AI 面板')
           : '展开 AI 面板（窗口宽度需 ≥ ${Tokens.askRailBreakpoint.toInt()}）',

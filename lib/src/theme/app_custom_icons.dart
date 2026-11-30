@@ -77,12 +77,9 @@ class CustomIcons {
   static Widget panelLeft({double size = Tokens.iconMd, Color? color}) =>
       _stroke('fluent-panel-left-default', size: size, color: color);
 
-  /// **面板右**（AI 折叠钮）：[panelLeft] 水平镜像（2026-11-24）。
-  static Widget panelRight({double size = Tokens.iconMd, Color? color}) =>
-      Transform.flip(
-        flipX: true,
-        child: _stroke('fluent-panel-left-default', size: size, color: color),
-      );
+  // 曾有的 `panelRight`（[panelLeft] 水平镜像，AI 折叠钮专用）已于 2026-11-30
+  // 删除：那枚钮改用 `tabler.MessageChatbot` 自证 AI 身份（见 `AiCollapseButton`）。
+  // 要回到几何镜像版，把这里补回 `Transform.flip(flipX: true, …)` 即可。
 
   /// **新建（标签页 + 加号）**：Fluent `tab-add` **32 档 Regular**
   /// （2026-10-28 用户定：先用 Light 实机看过，线太细，改 Regular）。
