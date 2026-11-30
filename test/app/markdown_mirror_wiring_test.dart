@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sinan/src/app/providers.dart';
 import 'package:sinan/src/data/database.dart';
+import 'package:sinan/src/data/markdown/md_mirror.dart';
 import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/data/settings_store.dart';
 import 'package:sinan/src/domain/note.dart';
@@ -136,8 +137,11 @@ void main() {
 
   test('立即导出：关着开关 ⇒ 恒 0（不解析目录、不抛）', () async {
     store.create(title: '甲');
-    final int n = await container.read(markdownMirrorExportProvider)();
-    expect(n, 0);
+    final MdExportResult r = await container.read(
+      markdownMirrorExportProvider,
+    )();
+    expect(r.written, 0);
+    expect(r.failed, 0);
     expect(Directory(p.join(tmp.path, 'markdown-mirror')).existsSync(), isFalse);
   });
 
@@ -152,5 +156,37 @@ void main() {
     final String custom = p.join(tmp.path, 'vault');
     container.read(settingsProvider.notifier).setMarkdownMirrorDir(custom);
     expect(container.read(markdownMirrorDirProvider), custom);
+  });
+
+  test('开着删（文件与账本一起清）→ 关开关恢复 → 再开：扫一轮补得回来', () async {
+    final Note n = store.create(title: '开关折腾');
+    container.read(settingsProvider.notifier).setMarkdownMirrorEnabled(true);
+    await save(n.id, '正文');
+    expect(File(mirrorPath('开关折腾.md')).existsSync(), isTrue);
+
+    await container.read(notesProvider.notifier).trashNote(n.id);
+    expect(File(mirrorPath('开关折腾.md')).existsSync(), isFalse);
+    // 账本行也清了 ⇒ 即使 revised_at 一点没变，下一轮扫描也会补写。
+    expect(
+      db.select('SELECT 1 FROM md_mirror WHERE note_id = ?', <Object?>[n.id]),
+      isEmpty,
+    );
+
+    container.read(settingsProvider.notifier).setMarkdownMirrorEnabled(false);
+    await container.read(notesProvider.notifier).restoreNoteFromTrash(n.id);
+    expect(
+      File(mirrorPath('开关折腾.md')).existsSync(),
+      isFalse,
+      reason: '开关关着时恢复不该写盘',
+    );
+
+    container.read(settingsProvider.notifier).setMarkdownMirrorEnabled(true);
+    // 走引擎的扫描（本容器的 `appDatabaseProvider` 是 Unimplemented，注入不了
+    // 后台端口）：账本已清 ⇒ 这一轮必然重导，不依赖 revised_at 变新。
+    final MdExportResult r = MdMirror(
+      db,
+    ).exportPending(dir: p.join(tmp.path, 'markdown-mirror'));
+    expect(r.written, 1);
+    expect(File(mirrorPath('开关折腾.md')).existsSync(), isTrue);
   });
 }

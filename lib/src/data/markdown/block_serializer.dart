@@ -31,29 +31,52 @@ class MdRefLink {
 /// 引用解析器：`(ref_type, ref_id)` → [MdRefLink]；`null` = 目标已不存在。
 typedef RefLinkResolver = MdRefLink? Function(String refType, String refId);
 
+/// 媒体（图片 / 附件）地址解析器：**输入**块里存的 url（通常是本机绝对路径），
+/// **输出**要写进 Markdown 的链接目标。
+///
+/// 序列化器自己不做 IO（零 Flutter / 零 SQL / 零文件），所以"把图片复制进导出
+/// 目录、改写相对路径"由宿主（`MdMirror`）注入；不注入时原样写出。
+typedef MediaLinkResolver = String Function(String url);
+
 /// 一篇笔记 → 完整 Markdown 文本（YAML 头 + H1 + 块正文）。
 ///
 /// YAML 头里的 `id` 是稳定标识：用户改文件名/标题也能对回笔记；`created` / `updated`
-/// 供排序与阅读。标题为空时落「无标题」（与列表口径一致）。
+/// 供排序与阅读；[tags]（分组名也是标签）写成 `tags:` 列表——Obsidian 直接认，
+/// 否则在库里完全看不见分组。标题为空时落「无标题」（与列表口径一致）。
 ///
 /// [refLink] 解引用块（`type='ref'`）：解得出就写成 Obsidian 的 `[[目标]]`
 /// （`ref_view='embed'` ⇒ `![[目标]]`），解不出落一行「引用已失效」——
 /// **绝不静默丢块**。
+///
+/// [mediaLink] 把图片 / 附件的本机绝对路径换成可用的链接（见 [MediaLinkResolver]）。
 String noteToMarkdown({
   required String noteId,
   required String title,
   required int createdAt,
   required int revisedAt,
   required Map<String, Object?>? document,
+  List<String> tags = const <String>[],
   String plainFallback = '',
   RefLinkResolver? refLink,
+  MediaLinkResolver? mediaLink,
 }) {
-  final _MdWriter w = _MdWriter(refLink: refLink);
+  final _MdWriter w = _MdWriter(refLink: refLink, mediaLink: mediaLink);
   w
     ..line('---')
     ..line('id: $noteId')
     ..line('created: ${_iso(createdAt)}')
-    ..line('updated: ${_iso(revisedAt)}')
+    ..line('updated: ${_iso(revisedAt)}');
+  final List<String> cleanTags = <String>[
+    for (final String t in tags)
+      if (t.trim().isNotEmpty) t.trim(),
+  ];
+  if (cleanTags.isNotEmpty) {
+    w.line('tags:');
+    for (final String t in cleanTags) {
+      w.line('  - ${_yamlString(t)}');
+    }
+  }
+  w
     ..line('---')
     ..line('');
   final String t = title.trim();
@@ -78,10 +101,13 @@ String noteToMarkdown({
 // ─────────────────────────── 块渲染 ───────────────────────────
 
 class _MdWriter {
-  _MdWriter({this.refLink});
+  _MdWriter({this.refLink, this.mediaLink});
 
   /// 引用块解析器（宿主注入；为 null 时引用块一律落「引用已失效」）。
   final RefLinkResolver? refLink;
+
+  /// 媒体地址解析器（宿主注入；为 null 时原样写出块里的 url）。
+  final MediaLinkResolver? mediaLink;
 
   final StringBuffer _sb = StringBuffer();
   bool _bodyStarted = false;
@@ -143,9 +169,13 @@ class _MdWriter {
         final String lang = data['language'] is String
             ? (data['language']! as String).trim()
             : '';
-        line('$pad```$lang');
-        line(_plainOf(data));
-        line('$pad```');
+        final String body = _plainOf(data);
+        // 围栏按内容里最长的连续反引号加长：代码本身含 ``` 时三反引号会被
+        // 提前闭合，整段渲染错位（CommonMark 允许更长的围栏）。
+        final String fence = '`' * _fenceLength(body);
+        line('$pad$fence$lang');
+        line(body);
+        line('$pad$fence');
 
       case 'divider':
         line('$pad---');
@@ -154,7 +184,7 @@ class _MdWriter {
         final String url = data['url'] is String
             ? data['url']! as String
             : (data['src'] is String ? data['src']! as String : '');
-        if (url.isNotEmpty) line('$pad![]($url)');
+        if (url.isNotEmpty) line('$pad![](${_targetOf(url)})');
 
       case 'callout':
         // 提示块 → 引用块，emoji 冠首（appflowy 的 callout 把 emoji 放 data.emoji）。
@@ -197,7 +227,7 @@ class _MdWriter {
           }
         }
         if (path != null && path.isNotEmpty) {
-          line('$pad[${name ?? '附件'}]($path)');
+          line('$pad[${_escapeInline(name ?? '附件')}](${_targetOf(path)})');
         } else {
           line('$pad📎 ${name ?? '附件'}');
         }
@@ -241,7 +271,41 @@ class _MdWriter {
     // 目标名直接进 `[[…]]`：**不转义**（`[` `]` 是语法本身）。
     return data['ref_view'] == 'embed' ? '![[$target]]' : '[[$target]]';
   }
+
+  /// 图片 / 附件地址 → Markdown 链接目标（宿主改写后按 CommonMark 包一层）。
+  String _targetOf(String url) {
+    final String resolved = mediaLink?.call(url) ?? url;
+    return _destination(resolved);
+  }
 }
+
+/// CommonMark 的链接目标：含空白 / 括号 / 尖括号时**必须**用 `<…>` 包，
+/// 否则解析器会提前截断（本机绝对路径 `C:\Users\…\media\x.png` 就属这类）。
+String _destination(String url) {
+  final String s = url.trim();
+  if (s.isEmpty) return s;
+  if (!s.contains(RegExp(r'[\s()<>]'))) return s;
+  return '<${s.replaceAll('<', '%3C').replaceAll('>', '%3E')}>';
+}
+
+/// 代码块围栏长度：内容里最长连续反引号 + 1，最少 3。
+int _fenceLength(String body) {
+  int longest = 0;
+  int run = 0;
+  for (int i = 0; i < body.length; i++) {
+    if (body.codeUnitAt(i) == 0x60) {
+      run++;
+      if (run > longest) longest = run;
+    } else {
+      run = 0;
+    }
+  }
+  return longest + 1 < 3 ? 3 : longest + 1;
+}
+
+/// YAML 双引号标量：标签名可能带 `:` `#` `"`，一律引起来最省事。
+String _yamlString(String s) =>
+    '"${s.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
 
 List<Object?> _childrenOf(Map<String, Object?> node) {
   final Object? c = node['children'];

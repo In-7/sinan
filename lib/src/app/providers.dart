@@ -503,11 +503,11 @@ final markdownMirrorDirProvider = Provider<String>((Ref ref) {
   );
 });
 
-/// 「跑一轮导出」的端口：返回写出的篇数。
+/// 「跑一轮导出」的端口：返回本轮结果（写了几篇 / 几篇失败 / 首个原因）。
 ///
 /// [all] = true 无视 `revised_at` 全量重写（换目录 / 用户点「立即导出」）；
-/// 开关关着 ⇒ 恒 0，连目录都不解析。
-typedef MirrorExportRun = Future<int> Function({bool all});
+/// 开关关着 ⇒ 恒空结果，连目录都不解析。
+typedef MirrorExportRun = Future<MdExportResult> Function({bool all});
 
 final markdownMirrorExportProvider = Provider<MirrorExportRun>((Ref ref) {
   final bool enabled = ref.watch(
@@ -515,7 +515,7 @@ final markdownMirrorExportProvider = Provider<MirrorExportRun>((Ref ref) {
   );
   final String dir = ref.watch(markdownMirrorDirProvider);
   return ({bool all = false}) {
-    if (!enabled) return Future<int>.value(0);
+    if (!enabled) return Future<MdExportResult>.value(const MdExportResult());
     // 库里路径**懒读**：开关关着时这条链一次都不该被碰（测试容器里
     // `appDatabaseProvider` 也未必注入）。
     //
@@ -528,6 +528,32 @@ final markdownMirrorExportProvider = Provider<MirrorExportRun>((Ref ref) {
     );
   };
 });
+
+/// 一轮导出的结果 → 设置页说的人话（写了几篇 / 没有改动 / 几篇失败 + 原因）。
+///
+/// 放在这里而不是 `settings_panel.dart`：**视图层不 import `data/`**（架构闸门
+/// `test/architecture/architecture_test.dart` 钉着这条），而这段判断要读
+/// [MdExportResult]。返回 record 而不是自定义类型，视图侧连类型名都不用写。
+({String text, bool isError}) describeMirrorExport(MdExportResult r) {
+  if (r.failed > 0) {
+    final String reason = r.error == null ? '' : '：${shortErrorText(r.error!)}';
+    return (
+      text: r.written > 0
+          ? '已导出 ${r.written} 篇，还有 ${r.failed} 篇失败$reason'
+          : '一篇都没写出去（${r.failed} 篇失败）$reason',
+      isError: true,
+    );
+  }
+  if (r.written == 0) return (text: '没有需要导出的改动', isError: false);
+  return (text: '已导出 ${r.written} 篇 Markdown', isError: false);
+}
+
+/// 错误串压成一行并截断（`FileSystemException` 会带完整路径 + OS 错误码）。
+String shortErrorText(Object e) {
+  String s = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (s.length > 160) s = '${s.substring(0, 160)}…';
+  return s;
+}
 
 /// 嵌入客户端（Ollama `/api/embed`）。设置一改就换实例（同 `llmClientProvider`）。
 final embeddingClientProvider = Provider<EmbeddingClient>((Ref ref) {

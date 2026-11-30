@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
@@ -9,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/settings.dart';
+import '../media/open_file_externally.dart';
 import 'app_info.dart';
 import 'providers.dart';
 import '../theme/app_float_surface.dart';
@@ -327,6 +329,8 @@ class _SettingsCardState extends ConsumerState<_SettingsCard> {
       const _MirrorEnabledRow(),
       const _MirrorDirRow(),
       const _MirrorExportRow(),
+      // 结果留在原地说（面板挡在 SnackBar 上面，见导出分区的注释）。
+      const _MirrorStatusLine(),
     ],
     // AI 分区：画布的结构轨要用本地 LLM（Ollama）。默认**关闭**——
     // 没起服务时露出入口只会让用户点出一个报错，所以让它成为一次显式开启。
@@ -796,31 +800,39 @@ class _LineHeightRow extends ConsumerWidget {
 class _SettingTile extends StatelessWidget {
   const _SettingTile({
     required this.label,
-    required this.description,
     required this.control,
+    this.description,
+    this.descriptionWidget,
   });
 
   final String label;
 
   /// 一句话说明（M3 的 `subtitle`）：把"为什么是这个默认值"从代码注释搬到
-  /// 用户眼前。
-  final String description;
+  /// 用户眼前。与 [descriptionWidget] 二选一。
+  final String? description;
+
+  /// 说明位需要**非纯文本**时用它（可复制的路径 + 行内小按钮）。
+  final Widget? descriptionWidget;
 
   final Widget control;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final String? text = description;
     return ListTile(
       // 左对齐到分区标题（ListTile 默认有 16px 内边距，会把整列推歪）。
       contentPadding: EdgeInsets.zero,
       title: Text(label, style: theme.textTheme.bodyLarge),
-      subtitle: Text(
-        description,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
+      subtitle: descriptionWidget ??
+          (text == null
+              ? null
+              : Text(
+                  text,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                )),
       trailing: control,
     );
   }
@@ -1121,15 +1133,7 @@ class _AboutSection extends ConsumerWidget {
           title: const Text('数据目录'),
           // 可选中：路径以 AppData 开头、肉眼抄不下。
           subtitle: SelectableText(dataDir, style: hint),
-          trailing: IconButton(
-            icon: const tabler.Copy(
-              height: Tokens.iconMd,
-              width: Tokens.iconMd,
-              strokeWidth: 1.5,
-            ),
-            tooltip: '复制路径',
-            onPressed: () => _copyDataDir(context, dataDir),
-          ),
+          trailing: _CopyPathButton(dataDir),
         ),
       ],
     );
@@ -1161,13 +1165,58 @@ class _AboutSection extends ConsumerWidget {
     unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => page)));
   }
 
-  static Future<void> _copyDataDir(BuildContext context, String path) async {
-    await Clipboard.setData(ClipboardData(text: path));
-    if (!context.mounted) return;
-    // MaterialApp 在 Navigator **之上**提供了根 ScaffoldMessenger，
-    // 所以从浮层里也能弹 SnackBar。
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(const SnackBar(content: Text('已复制数据目录路径')));
+}
+
+/// 「复制路径」小钮：复制成功后**就地**把图标换成对勾 1.2s。
+///
+/// 不用 SnackBar：设置面板盖在主界面的 Scaffold 之上，它会被 0.32 的遮罩压暗
+/// （与导出分区的状态行同一条理由）；而且"复制好了"本来就该挨着按钮说。
+class _CopyPathButton extends StatefulWidget {
+  const _CopyPathButton(this.path);
+
+  final String path;
+
+  @override
+  State<_CopyPathButton> createState() => _CopyPathButtonState();
+}
+
+class _CopyPathButtonState extends State<_CopyPathButton> {
+  Timer? _reset;
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _reset?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.path));
+    if (!mounted) return;
+    setState(() => _done = true);
+    _reset?.cancel();
+    _reset = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _done = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: _done ? '已复制' : '复制路径',
+      onPressed: _copy,
+      icon: _done
+          ? const tabler.Check(
+              height: Tokens.iconMd,
+              width: Tokens.iconMd,
+              strokeWidth: 1.5,
+            )
+          : const tabler.Copy(
+              height: Tokens.iconMd,
+              width: Tokens.iconMd,
+              strokeWidth: 1.5,
+            ),
+    );
   }
 }
 
@@ -1489,16 +1538,81 @@ class _TextSettingRowState extends ConsumerState<_TextSettingRow> {
 //
 // Markdown **单向镜像**（见 `MdMirror`）：权威在库，磁盘上的 .md 是投影。
 // 设置里只有三件事：开不开、导到哪、现在就导一轮。
+//
+// 结果写在**分区内的状态行**里，不走 SnackBar：本面板是插在 Navigator 顶层的
+// `OverlayEntry`，SnackBar 挂在下面主界面的 Scaffold 上，会被 0.32 的遮罩压暗；
+// 而且"成功/失败"是这条动作的**结果**，本来就该留在原地说（2026-11-30 修）。
 
-/// 跑一轮导出并把结果说人话（成功篇数 / 没有改动 / 失败原因）。
-Future<String> _runMirrorExport(WidgetRef ref, {bool all = false}) async {
+/// 导出分区的一条状态：**正在跑**，或上一轮的结果。
+///
+/// 三行（开关 / 目录 / 立即导出）共用这一条：① 只有**一套**忙碌标记 —— 三个
+/// 控件要么全可用、要么全锁住（早先每行各管一个 `_busy`，可以一边导出一遍换
+/// 目录，两个 spinner 各转各的）② 「正在导出…」是用户唯一需要知道的进行中信息，
+/// 放在状态行里比把控件换成 spinner 更少歧义（控件不跳动、也知道在忙什么）。
+class _MirrorStatus {
+  const _MirrorStatus(this.text, {this.isError = false}) : running = false;
+
+  const _MirrorStatus.running()
+    : text = '正在导出…',
+      isError = false,
+      running = true;
+
+  final String text;
+  final bool isError;
+
+  /// 一轮导出正在进行（控件据它整片锁住）。
+  final bool running;
+}
+
+/// 导出状态。放 provider 而不是某个行的 State：三行说的是同一件事，而"忙"
+/// 必须对三行同时生效。
+///
+/// Riverpod 3 把 `StateProvider` 挪进 legacy 库 ⇒ 按本仓惯例写显式 Notifier
+/// （同 `selectedNoteIdProvider`）。
+class _MirrorExportStatusNotifier extends Notifier<_MirrorStatus?> {
+  @override
+  _MirrorStatus? build() => null;
+
+  void set(_MirrorStatus? status) => state = status;
+}
+
+final _mirrorExportStatusProvider =
+    NotifierProvider<_MirrorExportStatusNotifier, _MirrorStatus?>(
+      _MirrorExportStatusNotifier.new,
+    );
+
+/// 正在跑一轮导出？三个控件的可点/可点灰都由它派生。
+bool _mirrorBusy(WidgetRef ref) =>
+    ref.watch(_mirrorExportStatusProvider)?.running ?? false;
+
+/// 落一条静态状态（关闭 / 复制 / 打开的结果）。
+void _setMirrorStatus(WidgetRef ref, String text, {bool isError = false}) {
+  ref
+      .read(_mirrorExportStatusProvider.notifier)
+      .set(_MirrorStatus(text, isError: isError));
+}
+
+/// 跑一轮导出：先落「正在导出…」，再落结果。**不抛**：失败也要说清楚。
+///
+/// ⚠️ 等结果期间面板可能被关掉（OverlayEntry 移除）⇒ 先把 notifier 与导出端口
+/// **取出来**，await 之后不再碰 `ref`（否则会在已卸载的 element 上抛）。
+Future<void> _runMirrorExport(WidgetRef ref, {required bool all}) async {
+  final _MirrorExportStatusNotifier notifier = ref.read(
+    _mirrorExportStatusProvider.notifier,
+  );
+  final MirrorExportRun run = ref.read(markdownMirrorExportProvider);
+  notifier.set(const _MirrorStatus.running());
+  _MirrorStatus status;
   try {
-    final int n = await ref.read(markdownMirrorExportProvider)(all: all);
-    return n == 0 ? '没有需要导出的改动' : '已导出 $n 篇 Markdown';
+    // 不写类型名：视图层不 import `data/`（架构闸门），靠推断拿结果。
+    final r = await run(all: all);
+    final ({String text, bool isError}) described = describeMirrorExport(r);
+    status = _MirrorStatus(described.text, isError: described.isError);
   } on Object catch (e) {
-    // 磁盘满 / 目录无权限：说清楚，别让用户以为点了没反应。
-    return '导出失败：$e';
+    // isolate 起不来 / 库打不开这类：整轮失败。
+    status = _MirrorStatus('导出失败：${shortErrorText(e)}', isError: true);
   }
+  notifier.set(status);
 }
 
 /// 是否把笔记导出成 `.md`（默认关——不开就不写任何东西到磁盘）。
@@ -1510,19 +1624,14 @@ class _MirrorEnabledRow extends ConsumerStatefulWidget {
 }
 
 class _MirrorEnabledRowState extends ConsumerState<_MirrorEnabledRow> {
-  bool _busy = false;
-
   Future<void> _toggle(bool value) async {
     ref.read(settingsProvider.notifier).setMarkdownMirrorEnabled(value);
     // 关掉只"停止写"，已经导出的文件留在原处（不是删除磁盘内容的动作）。
-    if (!value) return;
-    setState(() => _busy = true);
-    final String message = await _runMirrorExport(ref);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
+    if (!value) {
+      _setMirrorStatus(ref, '已关闭（磁盘上已有的 .md 保留，不再更新）');
+      return;
+    }
+    await _runMirrorExport(ref, all: false);
   }
 
   @override
@@ -1531,19 +1640,15 @@ class _MirrorEnabledRowState extends ConsumerState<_MirrorEnabledRow> {
     return _SettingTile(
       label: '导出 Markdown 镜像',
       description:
-          '把笔记写成 .md 文件，Obsidian 或任意编辑器都能打开。'
+          '把笔记写成 .md 文件，Obsidian 或任意编辑器都能打开'
+          '（标签写进 frontmatter，图片复制到 attachments/）。'
           '只写不读：你在文件里的手改不会被回收，下次保存以应用为准覆写；'
           '画布与灵感不导出。',
-      control: _busy
-          ? const SizedBox(
-              height: Tokens.iconMd,
-              width: Tokens.iconMd,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Switch(
-              value: settings.markdownMirrorEnabled,
-              onChanged: _toggle,
-            ),
+      control: Switch(
+        value: settings.markdownMirrorEnabled,
+        // 导出途中锁住：中途关开关会出现"已经关了但还在写盘"的自相矛盾状态。
+        onChanged: _mirrorBusy(ref) ? null : _toggle,
+      ),
     );
   }
 }
@@ -1557,54 +1662,127 @@ class _MirrorDirRow extends ConsumerStatefulWidget {
 }
 
 class _MirrorDirRowState extends ConsumerState<_MirrorDirRow> {
-  bool _busy = false;
-
   Future<void> _pick() async {
     final String? picked = await FilePicker.getDirectoryPath(
       dialogTitle: '选择 Markdown 镜像目录',
     );
-    if (picked == null || picked.trim().isEmpty) return;
-    ref.read(settingsProvider.notifier).setMarkdownMirrorDir(picked);
-    if (!ref.read(settingsProvider).markdownMirrorEnabled) return;
-    // 换目录 = 文件要搬家：账本记的是旧路径，必须**全量**重写一遍
-    // （旧目录里的副本由引擎顺手删掉，见 `MdMirror.exportOne`）。
-    setState(() => _busy = true);
-    final String message = await _runMirrorExport(ref, all: true);
     if (!mounted) return;
-    setState(() => _busy = false);
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
+    if (picked == null || picked.trim().isEmpty) return;
+    await _applyDir(picked);
+  }
+
+  /// 换目录（「选择…」与「用默认」**同一条路**，2026-11-30 修）。
+  ///
+  /// 换目录 = 文件要搬家：账本记的是旧路径，只有**全量**重写才搬得完（旧目录
+  /// 里的副本由引擎顺手删掉，见 `MdMirror._dropStaleFile`）。早先「用默认」
+  /// 只改设置不重导 ⇒ 界面显示默认目录、文件却全留在旧目录，逐篇等下次保存才
+  /// 慢慢搬过去。
+  Future<void> _applyDir(String dir) async {
+    ref.read(settingsProvider.notifier).setMarkdownMirrorDir(dir);
+    if (!ref.read(settingsProvider).markdownMirrorEnabled) {
+      _setMirrorStatus(ref, '目录已记下（导出开关关着，暂时不写文件）');
+      return;
+    }
+    await _runMirrorExport(ref, all: true);
+  }
+
+  Future<void> _copy(String dir) async {
+    final _MirrorExportStatusNotifier notifier = ref.read(
+      _mirrorExportStatusProvider.notifier,
+    );
+    await Clipboard.setData(ClipboardData(text: dir));
+    notifier.set(const _MirrorStatus('已复制导出目录路径'));
+  }
+
+  Future<void> _open(String dir) async {
+    final _MirrorExportStatusNotifier notifier = ref.read(
+      _mirrorExportStatusProvider.notifier,
+    );
+    if (!Directory(dir).existsSync()) {
+      notifier.set(
+        const _MirrorStatus(
+          '目录还不存在：打开导出开关或点「立即导出」后才会创建',
+          isError: true,
+        ),
+      );
+      return;
+    }
+    final bool ok = await openFileExternally(dir);
+    if (!ok) {
+      notifier.set(
+        const _MirrorStatus('打不开文件管理器（系统没有可用的打开方式）', isError: true),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
     final AppSettings settings = ref.watch(settingsProvider);
     final String dir = ref.watch(markdownMirrorDirProvider);
+    final bool busy = _mirrorBusy(ref);
+    // 小动作按钮：与路径同高一档，别抢"选择目录"的主角。只读动作（复制 / 打开）
+    // 导出途中照旧可用——它们不碰文件。
+    final ButtonStyle tiny = TextButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.spaceXs),
+      minimumSize: const Size(0, Tokens.iconMd + Tokens.spaceXs),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: theme.textTheme.labelMedium,
+    );
     return _SettingTile(
       label: '导出目录',
-      // 路径原样展示：用户要拿它去 Obsidian 里开库。
-      description: dir,
+      // 路径**可选中**，旁边给复制 / 打开：注释里说"用户要拿它去 Obsidian 里
+      // 开库"，那就得真拿得到（2026-11-30 修）。
+      descriptionWidget: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SelectableText(
+            dir,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Row(
+            children: <Widget>[
+              TextButton.icon(
+                onPressed: () => _copy(dir),
+                icon: const tabler.Copy(
+                  height: Tokens.iconSm,
+                  width: Tokens.iconSm,
+                  strokeWidth: 1.5,
+                ),
+                label: const Text('复制路径'),
+                style: tiny,
+              ),
+              const SizedBox(width: Tokens.spaceXs),
+              TextButton.icon(
+                onPressed: () => _open(dir),
+                icon: const tabler.FolderOpen(
+                  height: Tokens.iconSm,
+                  width: Tokens.iconSm,
+                  strokeWidth: 1.5,
+                ),
+                label: const Text('打开文件夹'),
+                style: tiny,
+              ),
+            ],
+          ),
+        ],
+      ),
       control: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           if (settings.markdownMirrorDir.isNotEmpty)
             TextButton(
-              onPressed: _busy
-                  ? null
-                  : () =>
-                        ref.read(settingsProvider.notifier).setMarkdownMirrorDir(''),
+              onPressed: busy ? null : () => _applyDir(''),
               child: const Text('用默认'),
             ),
           const SizedBox(width: Tokens.spaceXs),
-          if (_busy)
-            const SizedBox(
-              height: Tokens.iconMd,
-              width: Tokens.iconMd,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          else
-            FilledButton.tonal(onPressed: _pick, child: const Text('选择…')),
+          FilledButton.tonal(
+            onPressed: busy ? null : _pick,
+            child: const Text('选择…'),
+          ),
         ],
       ),
     );
@@ -1612,44 +1790,67 @@ class _MirrorDirRowState extends ConsumerState<_MirrorDirRow> {
 }
 
 /// 「立即导出」：全量重写一遍（首次开开关 / 想强制刷新时）。
-class _MirrorExportRow extends ConsumerStatefulWidget {
+class _MirrorExportRow extends ConsumerWidget {
   const _MirrorExportRow();
 
-  @override
-  ConsumerState<_MirrorExportRow> createState() => _MirrorExportRowState();
-}
-
-class _MirrorExportRowState extends ConsumerState<_MirrorExportRow> {
-  bool _busy = false;
-
-  Future<void> _run() async {
-    setState(() => _busy = true);
-    final String message = await _runMirrorExport(ref, all: true);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
-  }
+  Future<void> _run(WidgetRef ref) => _runMirrorExport(ref, all: true);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final bool enabled = ref.watch(
       settingsProvider.select((AppSettings s) => s.markdownMirrorEnabled),
     );
+    final bool busy = _mirrorBusy(ref);
     return _SettingTile(
       label: '立即导出',
-      description: '把所有笔记重写一遍（换过目录或想强制刷新时用；后台执行，不卡界面）。',
-      control: _busy
-          ? const SizedBox(
-              height: Tokens.iconMd,
-              width: Tokens.iconMd,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : FilledButton.tonal(
-              onPressed: enabled ? _run : null,
-              child: const Text('立即导出'),
-            ),
+      // 按钮为什么灰着要说出来：关掉开关时本应用**不写盘**是硬约束，
+      // 所以这里不能"点了顺便打开开关"，只能提示从哪开。
+      description: enabled
+          ? '把所有笔记重写一遍（换过目录或想强制刷新时用；后台执行，不卡界面）。'
+          : '先打开上面的开关——关着时不会往磁盘写任何东西。',
+      control: FilledButton.tonal(
+        onPressed: enabled && !busy ? () => _run(ref) : null,
+        child: const Text('立即导出'),
+      ),
+    );
+  }
+}
+
+/// 导出状态行（分区内常驻，替代被遮罩压暗的 SnackBar）。
+///
+/// - 进行中 = 一枚小 spinner + 「正在导出…」；
+/// - 成功 = 淡墨一行字；失败 = `colorScheme.error`；
+/// - `liveRegion`：读屏用户也要被告知"导出完了 / 失败了"（这里没有焦点变化）。
+class _MirrorStatusLine extends ConsumerWidget {
+  const _MirrorStatusLine();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final _MirrorStatus? status = ref.watch(_mirrorExportStatusProvider);
+    if (status == null) return const SizedBox.shrink();
+    final ThemeData theme = Theme.of(context);
+    final Color color = status.isError
+        ? theme.colorScheme.error
+        : Bauhaus.inkMuted(theme.colorScheme.brightness);
+    final TextStyle? style = theme.textTheme.bodySmall?.copyWith(color: color);
+    return Padding(
+      padding: const EdgeInsets.only(top: Tokens.spaceXs),
+      child: Semantics(
+        liveRegion: true,
+        child: Row(
+          children: <Widget>[
+            if (status.running) ...<Widget>[
+              const SizedBox(
+                height: Tokens.iconXxs + 2,
+                width: Tokens.iconXxs + 2,
+                child: CircularProgressIndicator(strokeWidth: 1.5),
+              ),
+              const SizedBox(width: Tokens.spaceXs),
+            ],
+            Expanded(child: Text(status.text, style: style)),
+          ],
+        ),
+      ),
     );
   }
 }

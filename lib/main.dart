@@ -150,7 +150,7 @@ void _startMarkdownMirrorSweep(
     MdMirror.exportPendingInBackground(
       dbPath: db.path,
       dir: MdMirror.resolveDir(appDataDir, boot.markdownMirrorDir),
-    ).catchError((Object _) => 0),
+    ).catchError((Object _) => const MdExportResult()),
   );
 }
 

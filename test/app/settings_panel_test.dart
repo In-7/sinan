@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+// `Override` 在 Riverpod 3 只在 misc 导出（主库不再带它）。
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:sinan/src/app/providers.dart';
 import 'package:sinan/src/app/settings_panel.dart';
 import 'package:sinan/src/data/database.dart';
+import 'package:sinan/src/data/markdown/md_mirror.dart';
 import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/data/settings_store.dart';
 import 'package:sinan/src/domain/settings.dart';
@@ -56,10 +62,14 @@ void main() {
 
   /// 挂一个能打开设置面板的最小宿主：面板从 `appNavigatorKey` 的 Overlay 取出，
   /// 所以 MaterialApp 必须带上这个 key。
-  Future<void> openPanel(WidgetTester tester) async {
+  Future<void> openPanel(
+    WidgetTester tester, {
+    List<Override> overrides = const <Override>[],
+  }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...overrides,
           noteStoreProvider.overrideWithValue(notes),
           settingsStoreProvider.overrideWithValue(settings),
           appDataDirProvider.overrideWithValue(kDataDir),
@@ -257,5 +267,181 @@ void main() {
         reason: '第 ${i + 1} 次 Tab 漏出了面板（焦点陷阱失效）',
       );
     }
+  });
+
+  // ── 「导出」分区（2026-11-30 补齐：路径可复制 / 换目录真的搬家）──────────
+
+  testWidgets('「导出」：三行都在，路径可选中、可复制、可打开', (WidgetTester tester) async {
+    await openPanel(tester);
+    await goto(tester, '导出');
+
+    expect(find.text('导出 Markdown 镜像'), findsOneWidget);
+    expect(find.text('导出目录'), findsOneWidget);
+    expect(find.text('立即导出'), findsNWidgets(2), reason: '行标题 + 按钮');
+
+    // 路径原样展示，且可选中（AppData 路径肉眼抄不下；与「关于」同口径）。
+    expect(find.byType(SelectableText), findsOneWidget);
+    expect(
+      find.text(p.join(kDataDir, 'markdown-mirror')),
+      findsOneWidget,
+      reason: '默认目录要显示"实际写盘的那条路径"（与导出用同一个 provider）',
+    );
+    expect(find.text('复制路径'), findsOneWidget);
+    expect(find.text('打开文件夹'), findsOneWidget);
+
+    // 没选过目录 ⇒ 没有"用默认"可点。
+    expect(find.text('用默认'), findsNothing);
+  });
+
+  testWidgets('「用默认」与「选择…」同一条路：清空目录后跑一轮**全量**导出', (
+    WidgetTester tester,
+  ) async {
+    final List<bool> calls = <bool>[];
+    settings
+      ..set('markdown.mirrorEnabled', 'true')
+      ..set('markdown.mirrorDir', r'D://vault');
+
+    await openPanel(
+      tester,
+      overrides: <Override>[
+        markdownMirrorExportProvider.overrideWithValue(({bool all = false}) {
+          calls.add(all);
+          return Future<MdExportResult>.value(const MdExportResult(written: 3));
+        }),
+      ],
+    );
+    await goto(tester, '导出');
+    expect(find.text('用默认'), findsOneWidget);
+    expect(find.text(r'D://vault'), findsOneWidget);
+
+    await tester.tap(find.text('用默认'));
+    await tester.pumpAndSettle();
+
+    expect(
+      calls,
+      <bool>[true],
+      reason: '换目录 = 文件要搬家：不清空账本重写，文件会全留在旧目录',
+    );
+    expect(find.text('已导出 3 篇 Markdown'), findsOneWidget);
+    expect(find.text('用默认'), findsNothing);
+  });
+
+  testWidgets('导出进行中：三行一起锁住，状态行说「正在导出…」', (WidgetTester tester) async {
+    final Completer<MdExportResult> gate = Completer<MdExportResult>();
+    settings.set('markdown.mirrorEnabled', 'true');
+    await openPanel(
+      tester,
+      overrides: <Override>[
+        markdownMirrorExportProvider.overrideWithValue(
+          ({bool all = false}) => gate.future,
+        ),
+      ],
+    );
+    await goto(tester, '导出');
+
+    await tester.tap(find.widgetWithText(FilledButton, '立即导出'));
+    await tester.pump();
+
+    // ①②③ 三行同时锁住：不能一边导出一边换目录 / 关开关。
+    expect(find.text('正在导出…'), findsOneWidget);
+    expect(
+      tester.widget<Switch>(find.byType(Switch)).onChanged,
+      isNull,
+      reason: '导出途中还能关开关 ⇒ 会出现"已经关了但还在写盘"',
+    );
+    expect(
+      tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '选择…'),
+      ).onPressed,
+      isNull,
+      reason: '导出途中还能换目录 ⇒ 任务指到哪说不清',
+    );
+    expect(
+      tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '立即导出'),
+      ).onPressed,
+      isNull,
+      reason: '导出途中不该能再叠一轮',
+    );
+
+    gate.complete(const MdExportResult(written: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('已导出 2 篇 Markdown'), findsOneWidget);
+    expect(find.text('正在导出…'), findsNothing);
+    expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNotNull);
+  });
+
+  testWidgets('开关关着：「立即导出」灰着，并说明为什么', (WidgetTester tester) async {
+    await openPanel(tester);
+    await goto(tester, '导出');
+
+    expect(
+      find.textContaining('先打开上面的开关'),
+      findsOneWidget,
+      reason: '灰按钮不解释 = 用户反复点，以为坏了',
+    );
+    expect(
+      tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '立即导出'),
+      ).onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('导出结果对读屏可见（liveRegion）', (WidgetTester tester) async {
+    settings.set('markdown.mirrorEnabled', 'true');
+    await openPanel(
+      tester,
+      overrides: <Override>[
+        markdownMirrorExportProvider.overrideWithValue(
+          ({bool all = false}) =>
+              Future<MdExportResult>.value(const MdExportResult(written: 1)),
+        ),
+      ],
+    );
+    await goto(tester, '导出');
+    await tester.tap(find.widgetWithText(FilledButton, '立即导出'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) => w is Semantics && w.properties.liveRegion == true,
+      ),
+      findsOneWidget,
+      reason: '异步结果没有焦点变化 ⇒ 不设 liveRegion 读屏用户永远不知道导完了',
+    );
+  });
+
+  testWidgets('「关于」复制路径：就地变对勾，1.2s 后复原（不再用 SnackBar）', (
+    WidgetTester tester,
+  ) async {
+    // 剪贴板走平台通道：测试环境没有实现 ⇒ 必须自己应答，否则
+    // `Clipboard.setData` 抛 MissingPluginException，按钮永远到不了"已复制"。
+    final TestDefaultBinaryMessenger messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (MethodCall call) async => null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await openPanel(tester);
+    await goto(tester, '关于');
+
+    expect(find.byTooltip('复制路径'), findsOneWidget);
+    await tester.tap(find.byTooltip('复制路径'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('已复制'), findsOneWidget);
+    expect(
+      find.byType(SnackBar),
+      findsNothing,
+      reason: '面板盖在 Scaffold 之上 ⇒ SnackBar 会被遮罩压暗，结果该挨着按钮说',
+    );
+
+    await tester.pump(const Duration(milliseconds: 1300));
+    expect(find.byTooltip('复制路径'), findsOneWidget);
   });
 }

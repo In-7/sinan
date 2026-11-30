@@ -105,8 +105,8 @@ void main() {
 
   test('幂等：revised_at 未变 ⇒ 再扫不重导', () {
     makeNote('甲');
-    expect(mirror.exportPending(dir: tmp.path), 1);
-    expect(mirror.exportPending(dir: tmp.path), 0, reason: '没变就不该重写');
+    expect(mirror.exportPending(dir: tmp.path).written, 1);
+    expect(mirror.exportPending(dir: tmp.path).written, 0, reason: '没变就不该重写');
   });
 
   test('revised_at 变新 ⇒ 重新导出（内容跟着更新）', () {
@@ -115,7 +115,7 @@ void main() {
     blocks.replaceNoteBlocks(n.id, doc(<Object?>[para('新文')]));
     db.execute('UPDATE notes SET revised_at = revised_at + 1000 WHERE id = ?', <Object?>[n.id]);
 
-    expect(mirror.exportPending(dir: tmp.path), 1);
+    expect(mirror.exportPending(dir: tmp.path).written, 1);
     expect(
       File(p.join(tmp.path, '甲.md')).readAsStringSync(),
       contains('新文'),
@@ -131,7 +131,7 @@ void main() {
       'UPDATE notes SET title = ?, revised_at = revised_at + 1000 WHERE id = ?',
       <Object?>['新名', n.id],
     );
-    expect(mirror.exportPending(dir: tmp.path), 1);
+    expect(mirror.exportPending(dir: tmp.path).written, 1);
     expect(File(p.join(tmp.path, '旧名.md')).existsSync(), isFalse);
     expect(File(p.join(tmp.path, '新名.md')).existsSync(), isTrue);
   });
@@ -139,7 +139,7 @@ void main() {
   test('同名两篇 ⇒ 一篇占 <标题>.md，另一篇退 <标题> <id8>.md', () {
     makeNote('会议');
     makeNote('会议');
-    expect(mirror.exportPending(dir: tmp.path), 2);
+    expect(mirror.exportPending(dir: tmp.path).written, 2);
 
     final List<String> names = fileNames();
     expect(names, contains('会议.md'));
@@ -155,7 +155,7 @@ void main() {
     final Note canvas = store.create(kind: NoteKind.canvas, title: '画布');
     // v16 起灵感是独立表（`stream_items`），不在 `notes` ⇒ 镜像连扫都扫不到。
     StreamStore(db).add('一条灵感');
-    expect(mirror.exportPending(dir: tmp.path), 0);
+    expect(mirror.exportPending(dir: tmp.path).written, 0);
     expect(tmp.listSync(), isEmpty);
     expect(mirror.exportOne(canvas.id, dir: tmp.path), isFalse);
   });
@@ -294,22 +294,24 @@ void main() {
 
     final String bg = p.join(tmp.path, 'bg');
     expect(
-      await MdMirror.exportPendingInBackground(dbPath: dbPath, dir: bg),
+      (await MdMirror.exportPendingInBackground(dbPath: dbPath, dir: bg))
+          .written,
       1,
     );
     expect(File(p.join(bg, '后台甲.md')).existsSync(), isTrue);
 
     // 账本已落 ⇒ 第二轮没有改动；强制全量仍重写一次。
     expect(
-      await MdMirror.exportPendingInBackground(dbPath: dbPath, dir: bg),
+      (await MdMirror.exportPendingInBackground(dbPath: dbPath, dir: bg))
+          .written,
       0,
     );
     expect(
-      await MdMirror.exportPendingInBackground(
+      (await MdMirror.exportPendingInBackground(
         dbPath: dbPath,
         dir: bg,
         all: true,
-      ),
+      )).written,
       1,
     );
   });
@@ -318,5 +320,146 @@ void main() {
     expect(MdMirror.resolveDir(r'C:\data', ''), p.join(r'C:\data', 'markdown-mirror'));
     expect(MdMirror.resolveDir(r'C:\data', r'D:\vault'), r'D:\vault');
     expect(MdMirror.resolveDir(r'C:\data', '   '), p.join(r'C:\data', 'markdown-mirror'));
+  });
+
+  // ── 2026-11-30 审计修的一批 ────────────────────────────────────────────
+
+  /// 账本里记的路径（basename）。
+  String ledgerName(String noteId) => p.basename(
+    db
+            .select(
+              'SELECT path FROM md_mirror WHERE note_id = ?',
+              <Object?>[noteId],
+            )
+            .first['path']
+        as String,
+  );
+
+  test('同名两篇：引用第二篇 ⇒ 链到它自己的 id8 文件名（不再链错人）', () {
+    final Note a = makeNote('会议');
+    final Note b = makeNote('会议');
+    mirror.exportAll(dir: tmp.path);
+    expect(ledgerName(a.id), '会议.md');
+    expect(ledgerName(b.id), matches(RegExp(r'^会议 [0-9a-f]{8}\.md$')));
+
+    final Note src = store.create(title: '引用方');
+    blocks.replaceNoteBlocks(src.id, doc(<Object?>[ref(b.id)]));
+    mirror.exportOne(src.id, dir: tmp.path);
+    final String md = File(p.join(tmp.path, '引用方.md')).readAsStringSync();
+    expect(md, contains('[[${p.basenameWithoutExtension(ledgerName(b.id))}]]'));
+    expect(md, isNot(contains('[[会议]]')), reason: '那样会链到同名的第一篇');
+  });
+
+  test('大小写撞名：两篇各占一个文件，内容不互相覆盖', () {
+    final Note a = makeNote('Alpha', body: 'AAA');
+    final Note b = makeNote('alpha', body: 'BBB');
+    mirror.exportAll(dir: tmp.path);
+
+    final String fileA = ledgerName(a.id);
+    final String fileB = ledgerName(b.id);
+    expect(fileA.toLowerCase() == fileB.toLowerCase(), isFalse,
+        reason: '两篇仍指着同一个物理文件（Windows/macOS 大小写不敏感）');
+    expect(File(p.join(tmp.path, fileA)).readAsStringSync(), contains('AAA'));
+    expect(File(p.join(tmp.path, fileB)).readAsStringSync(), contains('BBB'));
+
+    // 再导一轮：不能把对方那份当"旧文件"删掉（早先会）
+    mirror.exportAll(dir: tmp.path);
+    expect(File(p.join(tmp.path, fileA)).existsSync(), isTrue);
+    expect(File(p.join(tmp.path, fileB)).existsSync(), isTrue);
+  });
+
+  test('目录不可写 ⇒ 失败要计数并带出原因', () {
+    makeNote('甲');
+    // 让"目录"其实是个文件：createSync / write 都会失败。
+    final File blocker = File(p.join(tmp.path, 'blocked'))
+      ..writeAsStringSync('x');
+    final MdExportResult r = mirror.exportAll(dir: blocker.path);
+    expect(r.written, 0);
+    expect(r.failed, 1);
+    expect(r.error, isNotNull);
+    expect(r.isEmpty, isFalse);
+  });
+
+  test('导出目录里已有用户的同名文件 ⇒ 不覆盖，退 id8', () {
+    final File user = File(p.join(tmp.path, '笔记.md'))
+      ..writeAsStringSync('用户自己的东西');
+    final Note n = makeNote('笔记', body: '库里的内容');
+    expect(mirror.exportOne(n.id, dir: tmp.path), isTrue);
+    expect(user.readAsStringSync(), '用户自己的东西');
+    expect(ledgerName(n.id), matches(RegExp(r'^笔记 [0-9a-f]{8}\.md$')));
+  });
+
+  test('标签 / 分组写进 frontmatter', () async {
+    final Note n = makeNote('带标签');
+    await store.updateTags(n.id, <String>['工作', '想法']);
+    mirror.exportOne(n.id, dir: tmp.path);
+    final String md = File(p.join(tmp.path, '带标签.md')).readAsStringSync();
+    expect(md, contains('tags:\n  - "工作"\n  - "想法"'));
+  });
+
+  test('图片：复制进 attachments/ 并写相对路径', () {
+    final File img = File(p.join(tmp.path, 'shot.png'))
+      ..writeAsBytesSync(<int>[1, 2, 3]);
+    final Note n = store.create(title: '带图');
+    blocks.replaceNoteBlocks(
+      n.id,
+      doc(<Object?>[
+        <String, Object?>{
+          'id': 'b1',
+          'type': 'image',
+          'data': <String, Object?>{'url': img.path},
+        },
+      ]),
+    );
+    expect(mirror.exportOne(n.id, dir: tmp.path), isTrue);
+    final String md = File(p.join(tmp.path, '带图.md')).readAsStringSync();
+    expect(md, contains('![](attachments/shot.png)'));
+    expect(md, isNot(contains(img.path)), reason: '本机绝对路径在 Obsidian 里是死链');
+    expect(File(p.join(tmp.path, 'attachments', 'shot.png')).existsSync(), isTrue);
+  });
+
+  test('代码块内容含三反引号 ⇒ 围栏自动加长', () {
+    final Note n = store.create(title: '代码');
+    blocks.replaceNoteBlocks(
+      n.id,
+      doc(<Object?>[
+        <String, Object?>{
+          'id': 'b1',
+          'type': 'code',
+          'data': <String, Object?>{
+            'language': 'md',
+            'delta': <Object?>[
+              <String, Object?>{'insert': '```\ninner\n```'},
+            ],
+          },
+        },
+      ]),
+    );
+    mirror.exportOne(n.id, dir: tmp.path);
+    final String md = File(p.join(tmp.path, '代码.md')).readAsStringSync();
+    expect(md, contains('````md'));
+    expect(md, contains('````\n'));
+  });
+
+  test('超长标题截断不切半个 emoji', () {
+    final Note n = makeNote('${'a' * 59}😀');
+    expect(mirror.exportOne(n.id, dir: tmp.path), isTrue);
+    final String name = ledgerName(n.id);
+    expect(name.contains('\uFFFD'), isFalse, reason: '截断落在代理对中间了');
+    expect(name.endsWith('.md'), isTrue);
+  });
+
+  test('删除时清账本行 ⇒ 恢复后即使 revised_at 没变也能补写', () {
+    final Note n = makeNote('回补');
+    mirror.exportOne(n.id, dir: tmp.path);
+    store.trash(n.id);
+    mirror.removeForNote(n.id);
+    expect(
+      db.select('SELECT 1 FROM md_mirror WHERE note_id = ?', <Object?>[n.id]),
+      isEmpty,
+    );
+    store.restoreTrash(n.id);
+    expect(mirror.exportPending(dir: tmp.path).written, 1);
+    expect(File(p.join(tmp.path, '回补.md')).existsSync(), isTrue);
   });
 }
