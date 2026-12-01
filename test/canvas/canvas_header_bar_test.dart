@@ -114,14 +114,28 @@ void main() {
     expect(undo.top, closeTo(4, 0.5), reason: '两端按钮位置不变（顶缘 4）');
     expect(find_.top, closeTo(4, 0.5), reason: '右端同样在 4');
     // 撤销在左、三只耳在右（标签最靠右）。
-    // **两端都让出折叠钮槽**（右 2026-11-24 / 左 2026-12-01）：槽 40 + 浮岛
-    // 内距 12 + 胶囊内呼吸 8 ⇒ 首尾按钮距屏幕边 = 60。
-    const double edgeSafeInset =
+    // 左端：折叠钮槽 40 + 浮岛内距 12 + 胶囊内呼吸 8 ⇒ 撤销距屏幕左边 = 60。
+    const double leftSafeInset =
         Tokens.collapseButtonSlotWidth + Tokens.spaceMd + Tokens.spaceSm;
-    expect(undo.left, closeTo(edgeSafeInset, 1));
+    expect(undo.left, closeTo(leftSafeInset, 1));
+    // 右端**不再对齐屏幕右缘**（2026-12-01 用户定：按内容宽，不撑满）——
+    // 标签右缘只跟浮岛的右内呼吸对齐。
+    final Rect island = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(CanvasHeaderBar),
+            matching: find.byType(AppFloatSurface),
+          )
+          .first,
+    );
+    expect(tags.right, closeTo(island.right - Tokens.spaceSm, 1));
     final double screenRight =
         tester.view.physicalSize.width / tester.view.devicePixelRatio;
-    expect(tags.right, closeTo(screenRight - edgeSafeInset, 1));
+    expect(
+      island.width,
+      lessThan(screenRight - Tokens.collapseButtonSlotWidth * 2),
+      reason: '浮岛要贴内容宽：撑满整条带会留下大片空白（用户 2026-12-01 实报）',
+    );
     expect(find_.right, lessThan(tags.left), reason: '顺序：搜索 → 反链 → 标签');
 
     await teardown(tester, c);
@@ -171,7 +185,8 @@ void main() {
     final double screenRight =
         tester.view.physicalSize.width / tester.view.devicePixelRatio;
     expect(island.left, greaterThanOrEqualTo(slot));
-    expect(screenRight - island.right, greaterThanOrEqualTo(slot));
+    // 右端不再"吃满到屏幕右缘"：浮岛宽度 = 内容宽（只在窄窗时才被夹到 max）。
+    expect(island.width, lessThan(screenRight - slot * 2));
     // 首尾按钮也要整枚落在槽外（hover 方角不被钮的落点盖住）。
     final Rect undo = tester.getRect(
       find.byKey(const ValueKey<String>('canvas.undo')),

@@ -165,6 +165,10 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
           (Tokens.toolbarButtonSize + Tokens.spaceXxs * 2) / 2,
         ),
         child: Row(
+          // **按内容宽**（2026-12-01 用户定）：有几个根就多长，不为了"响应式
+          // 撑满"留大片空白。中间工具组因此不再是 Expanded——它下面那层
+          // 横向滚动只负责"窗口窄到放不下时兜底"，放得下就贴内容。
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             // 左：撤销 / 重做（**永远显示**——文档级、无选区也要能用）。
             ListenableBuilder(
@@ -198,25 +202,27 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
                 ],
               ),
             ),
-            // 分隔：文档级动作 │ 绘制工具。
-            const SizedBox(
-              height: 20,
-              child: VerticalDivider(width: Tokens.spaceSm),
-            ),
-            // 中段：能居中就居中；窄到放不下时**横向滚动**而不是溢出裁切
-            // （2026-11-21：顶部带换行会把 40 撑成 80、压掉画布一条，所以
-            // 这里不能再用 Wrap）。
-            Expanded(
-              // `heightFactor: 1` 让这层只吃内容高度（裸 `Center` 会把
-              // 高度撑满整块画布 ⇒ 整条带变高、按钮跑到屏幕中间）。
-              child: Align(
-                heightFactor: 1,
+            // 中段：工具组 + 它的**前导分隔**（没有工具组时连分隔一起不画——
+            // 浮岛现在是按内容宽的，一条孤立的分隔线会贴着两端按钮很显眼）。
+            //
+            // **贴内容宽**（不再 Expanded 撑满）；窗口窄到放不下时才**横向滚动**
+            // 而不是溢出裁切（2026-11-21：顶部带换行会把 40 撑成 80、压掉画布
+            // 一条，所以这里不能再用 Wrap）。
+            // `Flexible`（loose）在 min 宽度的 Row 里只会拿到"够用"的宽度：
+            // 放得下 ⇒ 滚动视图缩到内容宽；放不下 ⇒ 吃满剩余并滚动。
+            if (widget.center != null) ...<Widget>[
+              // 分隔：文档级动作 │ 绘制工具。
+              const SizedBox(
+                height: 20,
+                child: VerticalDivider(width: Tokens.spaceSm),
+              ),
+              Flexible(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: widget.center,
                 ),
               ),
-            ),
+            ],
             if (noteId != null) ...[
               // 分隔：绘制工具 │ 文档信息。
               const SizedBox(
