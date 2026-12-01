@@ -152,10 +152,14 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
         right: Tokens.spaceMd,
       ),
       child: AppFloatSurface(
-        // 水平 0 / 垂直 2：**让两端 28 按钮的位置精确复原**（原 top=4）。
-        // 内容高由中间 32 工具决定 ⇒ 28 在 32 里居中偏 2 ⇒ 内边距取 2 后
-        // 耳顶缘回到 4、中心线仍与工具重合（"两边窄中间高"上下各多 2px）。
-        padding: const EdgeInsets.symmetric(vertical: Tokens.spaceXxs),
+        // 垂直 2：内容高由中间 32 工具决定 ⇒ 28 在 32 里居中偏 2，内边距取 2
+        // 后两端按钮顶缘回到 **4**（与加浮岛前一致）。
+        // 水平 8：给胶囊两端的圆角留呼吸——水平 0 时首尾按钮的 hover 方角会被
+        // 圆角裁掉一角（2026-12-01 修）；8 ≥ 半径 18 在 y=4 处的弦内缩 ≈6.7。
+        padding: const EdgeInsets.symmetric(
+          horizontal: Tokens.spaceSm,
+          vertical: Tokens.spaceXxs,
+        ),
         // 36 高（2+32+2）⇒ 圆角取半高，与内部 32 工具的方角形成"胶囊里嵌方件"。
         borderRadius: BorderRadius.circular(
           (Tokens.toolbarButtonSize + Tokens.spaceXxs * 2) / 2,

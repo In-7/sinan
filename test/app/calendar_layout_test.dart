@@ -1156,4 +1156,46 @@ void main() {
       reason: '这篇已不在该分组 ⇒ 结果页随之清掉',
     );
   });
+
+  testWidgets('结果页头躲开两枚折叠钮：左列展开 / 折叠都压不到「今天」和「只读」', (
+    WidgetTester tester,
+  ) async {
+    final ProviderContainer container = await pumpCalendar(tester);
+    // AI 轨默认开着 ⇒ 那枚钮其实落在右轨上，右侧断言会变成空的。
+    // 关掉它，钮才真的压到内容卡右缘（用户截图那一帧）。
+    container.read(aiPanelOpenProvider.notifier).close();
+    await tester.pumpAndSettle();
+
+    // 按**控件**取（tooltip 文案随开合变：收起日历 / 展开日历）。
+    Rect leftButton() => tester.getRect(find.byType(SidebarCollapseButton));
+    Rect aiButton() => tester.getRect(find.byType(AiCollapseButton));
+
+    void expectClear(String state) {
+      final Rect title = tester.getRect(inResults(find.text('今天')));
+      final Rect readOnly = tester.getRect(inResults(find.text('只读')));
+      // 两枚钮占 y=4..32 ⇒ 页头必须从让位带（36）之后开始。
+      expect(
+        title.top,
+        greaterThanOrEqualTo(Tokens.panelHeaderBand),
+        reason: '$state：结果页标题没落在让位带下方',
+      );
+      expect(
+        title.overlaps(leftButton()),
+        isFalse,
+        reason: '$state：左折叠钮压住「今天」（2026-11-30 用户实报）',
+      );
+      expect(
+        readOnly.overlaps(aiButton()),
+        isFalse,
+        reason: '$state：AI 折叠钮压住「只读」',
+      );
+    }
+
+    expectClear('左列展开');
+
+    // 折叠后结果页成为**最左的页**，左钮正好落在它的标题上（截图那一帧）。
+    await tester.tap(find.byTooltip('收起日历'));
+    await tester.pumpAndSettle();
+    expectClear('左列折叠');
+  });
 }

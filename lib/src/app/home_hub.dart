@@ -469,37 +469,47 @@ class CalendarListResults extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        // ① **折叠钮让位带**（2026-11-30 用户实报）：两枚悬浮钮占 y=4..32、
+        //   左右各 7..35。结果页贴着卡片顶缘 ⇒ 不空出这条带时：左列一折叠它就
+        //   成了最左的页（左钮压住「今天」），右钮永远压住「只读」。
+        //   与左列工具行同高、同一条基线（标题行 36..56），两页并排时不歪。
+        const SizedBox(height: Tokens.panelHeaderBand),
+        // ② 标题行：左 16 / 行高 20 / 下 8 —— 与 [CalendarListColumn] 的月份头
+        //   **同一条基线**（那边左 12，这里是内容页自己的边距，别再改）。
         Padding(
           padding: const EdgeInsets.fromLTRB(
             Tokens.spaceLg,
-            Tokens.spaceMd,
+            0,
             Tokens.spaceLg,
             Tokens.spaceSm,
           ),
-          child: Row(
-            children: <Widget>[
-              Text(
-                title,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: Bauhaus.ink(b),
-                  fontWeight: FontWeight.w600,
+          child: SizedBox(
+            height: 20,
+            child: Row(
+              children: <Widget>[
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: Bauhaus.ink(b),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-              const Spacer(),
-              Text(
-                '${items.length} 篇',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: Bauhaus.inkMuted(b),
+                const Spacer(),
+                Text(
+                  '${items.length} 篇',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Bauhaus.inkMuted(b),
+                  ),
                 ),
-              ),
-              const SizedBox(width: Tokens.spaceSm),
-              Text(
-                '只读',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: Bauhaus.inkMuted(b),
+                const SizedBox(width: Tokens.spaceSm),
+                Text(
+                  '只读',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Bauhaus.inkMuted(b),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         Container(height: 1, color: Bauhaus.dividerSoft(b)),
@@ -794,8 +804,8 @@ class CalendarListColumn extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         // ① 工具行：日历没有工具钮，但**必须把悬浮折叠钮的位置空出来**
-        //   （[NoteListColumn] 同高 36 = 上 4 + 热区 28 + 下 4）。
-        const SizedBox(height: 36),
+        //   （[NoteListColumn] 同高；[Tokens.panelHeaderBand] = 上 4 + 热区 28 + 下 4）。
+        const SizedBox(height: Tokens.panelHeaderBand),
         // ② 标题行：与 [NoteListColumn] 第二行**同位**（左 12、行高 20）
         //   ⇒ 月份文字和「笔记 12」落在同一条基线上。
         // 📌 bottom = [Tokens.spaceSm](8)，与 [NoteListColumn] 第二行同值

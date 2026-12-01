@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sinan/src/app/providers.dart';
+import 'package:sinan/src/canvas/canvas_header_bar.dart';
 import 'package:sinan/src/canvas/canvas_surface.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
@@ -9,6 +10,7 @@ import 'package:sinan/src/canvas/kernel/canvas_media.dart';
 import 'package:sinan/src/data/database.dart';
 import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/data/settings_store.dart';
+import 'package:sinan/src/theme/app_float_surface.dart';
 import 'package:sinan/src/theme/app_theme.dart';
 import 'package:sinan/src/theme/tokens.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
@@ -111,14 +113,15 @@ void main() {
     // 浮岛内边距 2 + (32-28)/2 ⇒ 两端 28 按钮顶缘回到 **4**（与加浮岛前一致）。
     expect(undo.top, closeTo(4, 0.5), reason: '两端按钮位置不变（顶缘 4）');
     expect(find_.top, closeTo(4, 0.5), reason: '右端同样在 4');
-    // 撤销在左、三只耳在右（标签最靠右，右内距 = spaceMd + 折叠钮避让）。
-    // 2026-11-24：右缘避让 AI 折叠钮（热区 28 + 呼吸 12 + 浮岛内距 12）。
-    expect(undo.left, closeTo(Tokens.spaceMd, 1));
+    // 撤销在左、三只耳在右（标签最靠右）。
+    // **两端都让出折叠钮槽**（右 2026-11-24 / 左 2026-12-01）：槽 40 + 浮岛
+    // 内距 12 + 胶囊内呼吸 8 ⇒ 首尾按钮距屏幕边 = 60。
+    const double edgeSafeInset =
+        Tokens.collapseButtonSlotWidth + Tokens.spaceMd + Tokens.spaceSm;
+    expect(undo.left, closeTo(edgeSafeInset, 1));
     final double screenRight =
         tester.view.physicalSize.width / tester.view.devicePixelRatio;
-    const double aiCollapseAvoidance =
-        Tokens.collapseButtonSlotWidth + Tokens.spaceMd;
-    expect(tags.right, closeTo(screenRight - aiCollapseAvoidance, 1));
+    expect(tags.right, closeTo(screenRight - edgeSafeInset, 1));
     expect(find_.right, lessThan(tags.left), reason: '顺序：搜索 → 反链 → 标签');
 
     await teardown(tester, c);
@@ -147,6 +150,33 @@ void main() {
     expect(c.hasSelection, isTrue, reason: '选中命中的卡片');
     expect(c.selectedItems.single.id, 'c1');
 
+    await teardown(tester, c);
+  });
+
+  testWidgets('浮岛两端各让出折叠钮槽：贴卡片左缘也不落在钮的落点上', (
+    WidgetTester tester,
+  ) async {
+    final CanvasController c = await pumpSurface(tester, noteId: 'n');
+    // 折叠钮：热区 28、左边距 7 ⇒ 占「卡片边缘 + 7 .. + 35」，y 4..32。
+    // 浮岛（含它的左右内距）必须整条排在 40 之外，才既不压钮、也不被钮压。
+    const double slot = Tokens.collapseButtonSlotWidth;
+    final Rect island = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(CanvasHeaderBar),
+            matching: find.byType(AppFloatSurface),
+          )
+          .first,
+    );
+    final double screenRight =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    expect(island.left, greaterThanOrEqualTo(slot));
+    expect(screenRight - island.right, greaterThanOrEqualTo(slot));
+    // 首尾按钮也要整枚落在槽外（hover 方角不被钮的落点盖住）。
+    final Rect undo = tester.getRect(
+      find.byKey(const ValueKey<String>('canvas.undo')),
+    );
+    expect(undo.left, greaterThanOrEqualTo(slot));
     await teardown(tester, c);
   });
 }

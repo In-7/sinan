@@ -322,6 +322,16 @@ class Tokens {
   static const double collapseButtonSlotWidth =
       headerActionSize + spaceMd;
 
+  /// 内容卡顶部**折叠钮让位带**的高度：上 [spaceXs](4) + 热区
+  /// [headerActionSize](28) + 下 [spaceXs](4) = **36**。
+  ///
+  /// 两枚折叠钮悬浮在内容卡左上 / 右上（y 4..32），不占布局流 ⇒ **贴着卡片顶缘
+  /// 排版的页头必须自己空出这一条带**，标题行从 36 起，横向再长也钻不到钮底下。
+  ///
+  /// 消费方：日历列的工具行、日历结果页的头（2026-11-30 用户实报「今天 / 只读」
+  /// 被两枚钮压住）。笔记列的工具行同高但自带按钮，不需要它。
+  static const double panelHeaderBand = headerActionSize + spaceXs * 2;
+
   // 动效
   // Apple 口径（§9.2）：比 M3 略长、收尾更缓——"精致"有一半在节奏。
   static const Duration durationFast = Duration(milliseconds: 150);
