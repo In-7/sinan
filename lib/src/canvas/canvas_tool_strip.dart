@@ -86,6 +86,8 @@ class CanvasToolStrip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               // 极简直觉式（2026-11-22）：选择 → 抓手 → 形状 → 连线。
+              // 组内留白 8（2026-12-01 用户实报"太挤"后补）：六枚 32 方块原本
+              // 两两 0 隔贴死，hover 热区连成一片；8 后热区彻底分开。
               toolButton(
                 CanvasTool.select,
                 const tabler.Mouse(
@@ -95,6 +97,7 @@ class CanvasToolStrip extends StatelessWidget {
                 ),
                 '选择 / 框选',
               ),
+              const SizedBox(width: Tokens.spaceSm),
               toolButton(
                 CanvasTool.pan,
                 const tabler.HandStop(
@@ -104,6 +107,7 @@ class CanvasToolStrip extends StatelessWidget {
                 ),
                 '抓手（空格）',
               ),
+              const SizedBox(width: Tokens.spaceSm),
               toolButton(
                 CanvasTool.shape,
                 const tabler.Square(
@@ -113,6 +117,7 @@ class CanvasToolStrip extends StatelessWidget {
                 ),
                 '形状',
               ),
+              const SizedBox(width: Tokens.spaceSm),
               toolButton(
                 CanvasTool.connect,
                 const tabler.Hierarchy(
@@ -122,15 +127,20 @@ class CanvasToolStrip extends StatelessWidget {
                 ),
                 '连线（从一个 item 拖到另一个）',
               ),
+              // 分隔：绘制工具 │ 插入 / AI。宽 16：线两侧各留 7.5 ≈ 组内 8，
+              // 线"浮"在缝里；窄于 2×组内 时线比按钮彼此还近、读作拥挤。
               const SizedBox(
                 height: 20,
-                child: VerticalDivider(width: Tokens.spaceSm),
+                child: VerticalDivider(width: Tokens.spaceLg),
               ),
               CanvasInsertButton(
                 controller: controller,
                 onInsertImage: onInsertImage ?? () async {},
               ),
-              if (onAiRun != null) CanvasAiButton(onRun: onAiRun!),
+              if (onAiRun != null) ...<Widget>[
+                const SizedBox(width: Tokens.spaceSm),
+                CanvasAiButton(onRun: onAiRun!),
+              ],
             ],
           ),
         );

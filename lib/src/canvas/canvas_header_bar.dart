@@ -145,8 +145,8 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
     // 中段塞绘制工具，段间用分隔线区分语义——文档级 │ 绘制 │ 文档信息。
     // 浮岛底顺手解决"透明按钮在画布网格上糊"的问题。
     return Padding(
-      // 上留白交给浮岛内部的 vertical 4：带子贴画布顶，两端的 28 按钮落在
-      // y=6（原 4，差 2px 不可察），与中间 32 工具共用同一条中心线。
+      // 上留白交给浮岛内部的 vertical 2：带子贴画布顶，两端的 28 按钮落在
+      // y=4，与中间 32 工具共用同一条中心线。
       padding: const EdgeInsets.only(
         left: Tokens.spaceMd,
         right: Tokens.spaceMd,
@@ -154,10 +154,11 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
       child: AppFloatSurface(
         // 垂直 2：内容高由中间 32 工具决定 ⇒ 28 在 32 里居中偏 2，内边距取 2
         // 后两端按钮顶缘回到 **4**（与加浮岛前一致）。
-        // 水平 8：给胶囊两端的圆角留呼吸——水平 0 时首尾按钮的 hover 方角会被
-        // 圆角裁掉一角（2026-12-01 修）；8 ≥ 半径 18 在 y=4 处的弦内缩 ≈6.7。
+        // 水平 12（2026-12-01 留白档，原 8）：给胶囊两端的圆角留呼吸——水平
+        // 0 时首尾按钮的 hover 方角会被圆角裁掉一角（2026-12-01 修）；12 比
+        // 半径 18 在 y=4 处的弦内缩 ≈6.7 富余一倍，两端读作"托着"而非"塞满"。
         padding: const EdgeInsets.symmetric(
-          horizontal: Tokens.spaceSm,
+          horizontal: Tokens.spaceMd,
           vertical: Tokens.spaceXxs,
         ),
         // 36 高（2+32+2）⇒ 圆角取半高，与内部 32 工具的方角形成"胶囊里嵌方件"。
@@ -187,7 +188,7 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
                     enabled: widget.controller.document.canUndo,
                     onPressed: widget.controller.undo,
                   ),
-                  const SizedBox(width: Tokens.spaceXs),
+                  const SizedBox(width: Tokens.spaceSm),
                   HeaderHistoryButton(
                     itemKey: 'canvas.redo',
                     icon: const tabler.ArrowForwardUp(
@@ -214,7 +215,7 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
               // 分隔：文档级动作 │ 绘制工具。
               const SizedBox(
                 height: 20,
-                child: VerticalDivider(width: Tokens.spaceSm),
+                child: VerticalDivider(width: Tokens.spaceLg),
               ),
               Flexible(
                 child: SingleChildScrollView(
@@ -227,7 +228,7 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
               // 分隔：绘制工具 │ 文档信息。
               const SizedBox(
                 height: 20,
-                child: VerticalDivider(width: Tokens.spaceSm),
+                child: VerticalDivider(width: Tokens.spaceLg),
               ),
               // 搜索：在本画布里找卡片文字，点结果直接带过去。
               OverlayPortal.overlayChildLayoutBuilder(
@@ -249,7 +250,7 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
                   ),
                 ),
               ),
-              const SizedBox(width: Tokens.spaceXs),
+              const SizedBox(width: Tokens.spaceSm),
               OverlayPortal.overlayChildLayoutBuilder(
                 controller: _backlinkController,
                 overlayChildBuilder: _backlinkPopover,
@@ -269,7 +270,7 @@ class CanvasHeaderBarState extends State<CanvasHeaderBar> {
                   ),
                 ),
               ),
-              const SizedBox(width: Tokens.spaceXs),
+              const SizedBox(width: Tokens.spaceSm),
               OverlayPortal.overlayChildLayoutBuilder(
                 controller: _tagsController,
                 overlayChildBuilder: _tagsPopover,
