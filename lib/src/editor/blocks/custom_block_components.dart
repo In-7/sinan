@@ -458,44 +458,32 @@ class _SinanBlockHandleState extends State<_SinanBlockHandle> {
       return const SizedBox.shrink();
     }
 
-    final (vertical, horizontal, globalBlockRect) = position;
+    final (vertical, globalBlockRect) = position;
 
     // 44 = 拖拽指示器让出的宽度（官方口径）。
     const double indicatorWidth = 44.0;
     final double width = globalBlockRect.width - indicatorWidth;
     final Color color = Theme.of(context).colorScheme.primary;
 
-    Widget child = Container(height: 2, width: width, color: color);
-
-    if (horizontal == _DragHorizontal.center) {
-      // 中段：带一个"断口"装饰（官方样式），提示"插入到子级"。
-      const double breakWidth = 22.0;
-      const double padding = 8.0;
-      child = Row(
-        mainAxisSize: .min,
-        children: [
-          Container(height: 2, width: breakWidth, color: color),
-          const SizedBox(width: padding),
-          Container(
-            height: 2,
-            width: width - breakWidth - padding,
-            color: color,
-          ),
-        ],
-      );
-    }
-
+    // 一条普通横线 = 兄弟排序（2026-12-01 第一派定案）。不再有"断口"线：
+    // 拖拽不制造父子关系，层级只由 Tab / Shift+Tab 表达——线形与落点语义
+    // 严格一致，用户看到横线就知道会插到上/下方，不会意外嵌套。
     return Positioned(
       top: vertical == _DragVertical.top
           ? globalBlockRect.top
           : globalBlockRect.bottom,
       left: globalBlockRect.left + 22,
-      child: child,
+      child: Container(height: 2, width: width, color: color),
     );
   }
 
-  /// 官方 `_moveNodeToNewPosition` 的移植（去掉 columns 分支——本项目
+  /// 拖拽落点决策（2026-12-01 第一派定案）：**只做兄弟排序**。
   ///
+  /// 官方 example 的 `HorizontalPosition.right` 本来是"新建分栏"，本仓移植时
+  /// 折叠进 center、又叠了个 `child(0)` 的嵌套入口——于是拖到目标下半部的
+  /// 中间/右侧就会把块变成目标的子块（`moveNode` 搬整棵子树，媒体块跟着走）。
+  /// 现在水平位置完全不参与判定：top = 插到目标前，bottom = 插到目标后，
+  /// 层级一律交给 Tab / Shift+Tab（官方标准快捷键，本仓已启用）。
   Future<void> _moveNodeToNewPosition(
     Node realNode,
     Path? acceptedPath,
@@ -508,20 +496,11 @@ class _SinanBlockHandleState extends State<_SinanBlockHandle> {
     final position = _dragPosition(targetNode, dragOffset);
     if (position == null) return;
 
-    final (vertical, horizontal, _) = position;
-    final _DragHorizontal effectiveHorizontal =
-        horizontal == _DragHorizontal.right
-        ? _DragHorizontal.center
-        : horizontal;
-
-    Path newPath = targetNode.path;
-    // top = 插到目标上方；bottom-left = 插到下方兄弟；
-    // bottom-center = 作为目标的第一个子块（嵌套入口）。
-    if (vertical == _DragVertical.bottom) {
-      newPath = effectiveHorizontal == _DragHorizontal.left
-          ? newPath.next
-          : newPath.child(0);
-    }
+    final (vertical, _) = position;
+    final Path newPath = sinanDropPath(
+      targetNode.path,
+      after: vertical == _DragVertical.bottom,
+    );
 
     if (_shouldIgnoreDrop(realNode, newPath)) {
       return;
@@ -719,20 +698,25 @@ class _HandleButton extends StatelessWidget {
   }
 }
 
-// ── 拖拽换位的几何判定（官方 `drag_to_reorder_editor.dart` 的移植） ──
-
-enum _DragHorizontal { left, center, right }
+// ── 拖拽换位的几何判定（只保留上下） ──
 
 enum _DragVertical { top, bottom }
 
+/// 拖拽落点 → 插入路径：**只做兄弟排序**（2026-12-01 第一派定案）。
 ///
+/// `vertical == bottom` ⇒ 目标之后（`.next`），`top` ⇒ 目标之前（原 path）。
+/// 绝不返回 `child(0)`——层级只由 Tab / Shift+Tab 表达。抽成顶层函数是为了
+/// 让闸门测试与生产共用同一份决策，避免"测试模拟拖拽"在 hitTest 上假失败。
+@visibleForTesting
+Path sinanDropPath(Path targetPath, {required bool after}) =>
+    after ? targetPath.next : targetPath;
+
+/// 只按**纵向**分上下两半：上半插到目标前、下半插到目标后，都是兄弟。
 ///
-///
-///
-(_DragVertical, _DragHorizontal, Rect)? _dragPosition(
-  Node targetNode,
-  Offset dragOffset,
-) {
+/// 横向不再参与判定（2026-12-01 第一派定案）：官方 example 那套 left/center/
+/// right 三档在 sinan 这里只用来制造误嵌套，没有对应的产品语义（right 本是
+/// 分栏，我们砍了分栏功能）。落点只看 y，用户看到的横线与落点严格一致。
+(_DragVertical, Rect)? _dragPosition(Node targetNode, Offset dragOffset) {
   final selectable = targetNode.selectable;
   final RenderBox? renderBox =
       selectable?.context.findRenderObject() as RenderBox?;
@@ -746,21 +730,12 @@ enum _DragVertical { top, bottom }
     return null;
   }
 
-  _DragHorizontal horizontal;
-  if (dragOffset.dx < globalBlockRect.left + 44) {
-    horizontal = _DragHorizontal.left;
-  } else if (dragOffset.dx > globalBlockRect.right / 3.0 * 2.0) {
-    horizontal = _DragHorizontal.right;
-  } else {
-    horizontal = _DragHorizontal.center;
-  }
-
   final _DragVertical vertical =
       dragOffset.dy < globalBlockRect.top + globalBlockRect.height / 2
       ? _DragVertical.top
       : _DragVertical.bottom;
 
-  return (vertical, horizontal, globalBlockRect);
+  return (vertical, globalBlockRect);
 }
 
 /// 这些落点直接忽略：没有目标、拖到自己身上、拖到自己的子孙块里
