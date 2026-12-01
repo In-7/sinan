@@ -110,18 +110,18 @@ class _CanvasSurfaceState extends State<CanvasSurface> {
               staleColor: scheme.tertiary,
             ),
           ),
-          // 顶部**一条浮岛带**（2026-11-21 用户定案）：撤销/重做 │ 8 个绘制
-          // 工具 │ 搜索/反链/标签。底部中间因此完全腾空。
-          // **两端都让出折叠钮槽**（右 2026-11-24 / 左 2026-12-01 用户实报
-          // "折叠时和折叠钮冲突"）：两枚钮是悬浮在内容卡左上 / 右上的固定件，
-          // 热区 28、左边距 7 ⇒ 占 `边缘+7 .. 边缘+35`；槽取
-          // [Tokens.collapseButtonSlotWidth](40) ⇒ 浮岛两端各留 5px 呼吸，
-          // 不会再出现"折叠钮压住撤销、两个图标糊成一个"。
-          // ⚠️ 左侧只在**列表列折叠**时才有钮落在画布页上，但这里**不做条件**：
-          // 条件会让整条浮岛在折叠瞬间横跳 28px，而右侧本来就是为了"AI 轨关着"
-          // 这一种状态常驻的——两端同一条规矩更稳定，也让浮岛在卡内左右对称。
+          // 顶部**一条浮岛带**（2026-11-21 用户定案）：撤销/重做 │ 绘制工具
+          // │ 插入/AI │ 搜索/反链/标签。底部中间因此完全腾空。
+          // **水平居中**（2026-12-01 用户定"工具栏可以居中"）：与 Figma UI3 /
+          // FigJam / tldraw 的底部居中、Excalidraw 的顶部居中同一范式——无限画布
+          // 上工具栏是唯一不随视图平移的参照锚点，居中后离画布中心最近；四角继续
+          // 留给折叠钮 / 缩放 / toast。
+          // 两端仍对称留 [Tokens.collapseButtonSlotWidth](40)：宽窗时只是可用区
+          // 收窄、不影响居中；窄窗时浮岛被夹在两枚折叠钮之间，中段按既有横向滚动
+          // 兜底（Excalidraw 2026 UI Regions 的"居中优先、两侧拥挤才让位、不压缩
+          // 工具栏"规则）。两枚钮热区 28、左边距 7 ⇒ 占 `边缘+7 .. 边缘+35`。
           Align(
-            alignment: Alignment.topLeft,
+            alignment: Alignment.topCenter,
             child: Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: Tokens.collapseButtonSlotWidth,

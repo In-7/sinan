@@ -114,13 +114,6 @@ void main() {
     expect(undo.top, closeTo(4, 0.5), reason: '两端按钮位置不变（顶缘 4）');
     expect(find_.top, closeTo(4, 0.5), reason: '右端同样在 4');
     // 撤销在左、三只耳在右（标签最靠右）。
-    // 左端：折叠钮槽 40 + 浮岛内距 12 + 胶囊内呼吸 12 ⇒ 撤销距屏幕左边 = 64。
-    // （2026-12-01 留白调档：胶囊内呼吸 8 → 12，见 canvas_header_bar。）
-    const double leftSafeInset =
-        Tokens.collapseButtonSlotWidth + Tokens.spaceMd + Tokens.spaceMd;
-    expect(undo.left, closeTo(leftSafeInset, 1));
-    // 右端**不再对齐屏幕右缘**（2026-12-01 用户定：按内容宽，不撑满）——
-    // 标签右缘只跟浮岛的右内呼吸对齐。
     final Rect island = tester.getRect(
       find
           .descendant(
@@ -129,12 +122,21 @@ void main() {
           )
           .first,
     );
-    expect(tags.right, closeTo(island.right - Tokens.spaceMd, 1));
-    final double screenRight =
+    final double screenWidth =
         tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    // 水平居中（2026-12-01 用户定"工具栏可以居中"）：宽窗时四角留给折叠钮 /
+    // 缩放 / toast，工具栏是无限画布上唯一不随视图平移的参照锚点。
+    expect(
+      island.center.dx,
+      closeTo(screenWidth / 2, 1),
+      reason: '浮岛居中于画布（不再贴左）',
+    );
+    // 右端**不再对齐屏幕右缘**（2026-12-01 用户定：按内容宽，不撑满）——
+    // 标签右缘只跟浮岛的右内呼吸对齐。
+    expect(tags.right, closeTo(island.right - Tokens.spaceMd, 1));
     expect(
       island.width,
-      lessThan(screenRight - Tokens.collapseButtonSlotWidth * 2),
+      lessThan(screenWidth - Tokens.collapseButtonSlotWidth * 2),
       reason: '浮岛要贴内容宽：撑满整条带会留下大片空白（用户 2026-12-01 实报）',
     );
     expect(find_.right, lessThan(tags.left), reason: '顺序：搜索 → 反链 → 标签');
