@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'canvas_controller.dart';
 import 'canvas_item.dart';
+import 'canvas_mindmap.dart';
 import 'canvas_painters.dart';
 
 /// 画布视图：**输入层 + 三层绘制**。
@@ -278,12 +279,13 @@ class _CanvasViewState extends State<CanvasView> {
       };
 }
 
-/// 卡片文本编辑 overlay（双击卡片时叠加在卡片位置）。
+/// 文本编辑 overlay：卡片（点选中 → 再点）与导图节点共用。
 ///
 /// 设计要点：
-/// - 世界坐标 → 屏幕坐标定位（跟随相机变换）
-/// - Enter 提交、Esc 取消、点击外部提交
-/// - 样式跟随卡片（圆角、边框、字号随缩放）
+/// - 世界坐标 → 屏幕坐标定位（跟随相机变换）；导图节点定位到**节点矩形**而非整图
+/// - Enter 提交、Esc 取消、点击外部提交；导图节点另接 Enter 同级 / Tab 子级 /
+///   Shift+Tab 提升 / 空文本 Delete 删除（第一派：层级靠 Tab/Shift+Tab）
+/// - 样式跟随宿主（圆角、边框、字号随缩放）；节点是单行渲染 ⇒ 单行输入
 class _CardTextEditor extends StatelessWidget {
   const _CardTextEditor({
     required this.controller,
@@ -303,14 +305,19 @@ class _CardTextEditor extends StatelessWidget {
     final CanvasItem? item = controller.document.itemById(editId);
     if (item == null) return const SizedBox.shrink();
 
-    // 世界坐标 → 屏幕坐标
-    final Rect worldRect = item.rect;
+    // 世界坐标 → 屏幕坐标。导图节点用节点矩形（不是整图 rect）。
+    final String? nodeId = controller.editingNodeId;
+    final Rect worldRect = item is MindMapItem && nodeId != null
+        ? item.nodeRect(nodeId) ?? item.rect
+        : item.rect;
     final Offset topLeft = controller.camera.worldToScreen(worldRect.topLeft);
     final Offset bottomRight = controller.camera.worldToScreen(worldRect.bottomRight);
     final Rect screenRect = Rect.fromPoints(topLeft, bottomRight);
 
     // 字号随缩放调整（保持视觉一致）
-    final double fontSize = 14 * controller.camera.scale;
+    final double fontSize = nodeId != null
+        ? MindMapMetrics.fontSize * controller.camera.scale
+        : 14 * controller.camera.scale;
 
     return Positioned(
       left: screenRect.left,
@@ -325,6 +332,48 @@ class _CardTextEditor extends StatelessWidget {
               if (event.logicalKey == LogicalKeyboardKey.escape) {
                 controller.cancelEdit();
                 return KeyEventResult.handled;
+              }
+              // 导图节点模式：结构操作优先于普通文本提交。
+              final String? editingNodeId = controller.editingNodeId;
+              if (editingNodeId != null) {
+                final bool shift = HardwareKeyboard.instance.isShiftPressed;
+                final TextEditingController? tc = controller.textEditController;
+                // commitEdit 会清编辑态 ⇒ 先存 itemId，之后重进编辑要用。
+                final String? itemId = controller.editingItemId;
+                if (itemId == null) return KeyEventResult.ignored;
+                if (event.logicalKey == LogicalKeyboardKey.tab) {
+                  // Tab 提交当前文本 → 加/提升节点（新节点自动进编辑）。
+                  controller.commitEdit();
+                  final String? nextId = controller.editMindNode(
+                    shift ? 'outdent' : 'child',
+                    itemId,
+                    editingNodeId,
+                  );
+                  if (nextId != null) {
+                    controller.beginMindNodeEdit(itemId, nextId);
+                  }
+                  return KeyEventResult.handled;
+                }
+                if (event.logicalKey == LogicalKeyboardKey.enter &&
+                    !HardwareKeyboard.instance.isControlPressed) {
+                  controller.commitEdit();
+                  final String? nextId = controller.editMindNode(
+                    'sibling',
+                    itemId,
+                    editingNodeId,
+                  );
+                  if (nextId != null) {
+                    controller.beginMindNodeEdit(itemId, nextId);
+                  }
+                  return KeyEventResult.handled;
+                }
+                if ((event.logicalKey == LogicalKeyboardKey.delete ||
+                        event.logicalKey == LogicalKeyboardKey.backspace) &&
+                    (tc?.text.isEmpty ?? false)) {
+                  controller.cancelEdit(); // 空文本：丢弃本次改动
+                  controller.editMindNode('delete', itemId, editingNodeId);
+                  return KeyEventResult.handled;
+                }
               }
               if (event.logicalKey == LogicalKeyboardKey.enter &&
                   !HardwareKeyboard.instance.isControlPressed) {
@@ -366,10 +415,14 @@ class _CardTextEditor extends StatelessWidget {
             return KeyEventResult.ignored;
           },
           child: TextField(
+            key: ValueKey<String>(
+              nodeId != null ? 'mind-node-editor' : 'card-text-editor',
+            ),
             controller: controller.textEditController,
             autofocus: true,
-            maxLines: null,
-            expands: true,
+            // 导图节点是单行渲染 ⇒ 单行输入（Enter 走结构操作，不换行）。
+            maxLines: nodeId != null ? 1 : null,
+            expands: nodeId == null,
             textAlignVertical: TextAlignVertical.top,
             style: TextStyle(
               fontSize: fontSize,

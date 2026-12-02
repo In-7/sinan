@@ -6,6 +6,7 @@ import 'canvas_edge.dart';
 import 'canvas_item.dart';
 import 'canvas_media.dart';
 import 'canvas_migration.dart';
+import 'canvas_mindmap.dart';
 import 'canvas_palette.dart';
 import 'ink_stroke.dart';
 
@@ -445,6 +446,21 @@ class CanvasDocument {
     final CanvasItem? item = _items[id];
     if (item is! CardItem) return;
     _push(_UpdateCardText(id, oldText, newText));
+    revision++;
+  }
+
+  /// 更新思维导图整棵树（节点编辑后落账）。调用方**先就地改好** [MindMapItem.root]
+  /// 并失效布局，再把改前/改后的树快照交进来。存快照（节点数 ≤ 几十，克隆成本
+  /// 可忽略）；节点还没有独立块身份（那是第二步），所以粒度是整图。
+  void updateMindMapTree(
+    String id,
+    MindNode oldRoot,
+    MindNode newRoot,
+  ) {
+    final CanvasItem? item = _items[id];
+    if (item is! MindMapItem) return;
+    if (_sameMindTree(oldRoot, newRoot)) return;
+    _push(_UpdateMindMapTree(id, oldRoot, newRoot));
     revision++;
   }
 
@@ -1172,6 +1188,47 @@ class _UpdateCardText extends CanvasCommand {
   void redo(CanvasDocument document) {
     final CanvasItem? item = document._items[id];
     if (item is CardItem) item.text = newText;
+  }
+}
+
+/// 整棵导图树相同 ⇒ 不入栈（节点编辑可能多次提交同一文本）。
+bool _sameMindTree(MindNode a, MindNode b) {
+  if (a.id != b.id || a.text != b.text || a.children.length != b.children.length) {
+    return false;
+  }
+  for (int i = 0; i < a.children.length; i++) {
+    if (!_sameMindTree(a.children[i], b.children[i])) return false;
+  }
+  return true;
+}
+
+/// 更新思维导图树 = 一条命令（按 id 寻址、存树快照；与 [_UpdateCardText] 同构）。
+///
+/// undo/redo 都 [MindNode.clone] 一份再挂回去——命令里的快照是纯数据，
+/// 不能让撤销后的文档与命令共享同一个可变树实例。
+class _UpdateMindMapTree extends CanvasCommand {
+  const _UpdateMindMapTree(this.id, this.oldRoot, this.newRoot);
+
+  final String id;
+  final MindNode oldRoot;
+  final MindNode newRoot;
+
+  @override
+  void undo(CanvasDocument document) {
+    final CanvasItem? item = document._items[id];
+    if (item is MindMapItem) {
+      item.root = oldRoot.clone();
+      item.invalidateLayout();
+    }
+  }
+
+  @override
+  void redo(CanvasDocument document) {
+    final CanvasItem? item = document._items[id];
+    if (item is MindMapItem) {
+      item.root = newRoot.clone();
+      item.invalidateLayout();
+    }
   }
 }
 

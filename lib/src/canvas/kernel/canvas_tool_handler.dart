@@ -34,13 +34,21 @@ class _SelectHandler extends CanvasToolHandler {
       c.camera.toWorld(CanvasController._itemHitTolerance),
     );
     if (item != null) {
-      // 再次点击**已选中的单张卡片** → 进入文本编辑态
+      // 再次点击**已选中的单个 item** → 进入文本编辑态
       // （2026-11-23 从双击改为"点选中→再点编辑"，同 Figma / tldraw）。
-      if (item is CardItem &&
-          c._selectedItems.length == 1 &&
-          c._selectedItems.first == item) {
-        c.beginEdit(item.id);
-        return;
+      if (c._selectedItems.length == 1 && c._selectedItems.first == item) {
+        if (item is CardItem) {
+          c.beginEdit(item.id);
+          return;
+        }
+        // 导图节点：命中到具体节点才进编辑（点空白只选中/拖动整图）。
+        if (item is MindMapItem) {
+          final MindNode? node = item.nodeAt(world);
+          if (node != null) {
+            c.beginMindNodeEdit(item.id, node.id);
+            return;
+          }
+        }
       }
       // 已在多选集合内 ⇒ 保持选区整体拖动；否则单选该 item。
       if (!c._selectedItems.contains(item)) {

@@ -12,6 +12,7 @@ import 'canvas_document.dart';
 import 'canvas_edge.dart';
 import 'canvas_item.dart';
 import 'canvas_media.dart';
+import 'canvas_mindmap.dart';
 import 'canvas_palette.dart';
 import 'canvas_raster.dart';
 import 'canvas_snap.dart';
@@ -102,33 +103,53 @@ class CanvasController extends ChangeNotifier {
   Size _viewport = Size.zero;
   Size get viewport => _viewport;
 
-  // ───────────────────────── 文本编辑态（双击卡片） ─────────────────────────
+  // ───────────────────────── 文本编辑态（点选中→再点） ─────────────────────────
 
-  /// 正在编辑的 CardItem.id；null = 未在编辑。
+  /// 正在编辑的 item id；null = 未在编辑。卡片与导图节点共用这一格。
   String? _editingItemId;
+
+  /// 正在编辑的导图节点 id（null = 编辑的是卡片文本）。
+  String? _editingNodeId;
 
   /// 编辑态的文本控制器（由 UI 层挂 TextField 用）。
   TextEditingController? _textEditController;
 
-  /// 是否正在编辑卡片文本。
+  /// 是否正在编辑。
   bool get isEditing => _editingItemId != null;
 
   /// 正在编辑的 item id（UI 层据此定位 overlay）。
   String? get editingItemId => _editingItemId;
 
+  /// 正在编辑的导图节点 id（UI 层据此定位节点矩形 / 单选行输入）。
+  String? get editingNodeId => _editingNodeId;
+
   /// 编辑态的文本控制器（UI 层绑定 TextField）。
   TextEditingController? get textEditController => _textEditController;
 
-  /// 进入编辑态（双击卡片时调用）。非 CardItem 则忽略。
+  /// 进入卡片文本编辑态。非 CardItem 则忽略。
   void beginEdit(String itemId) {
     final CanvasItem? item = document.itemById(itemId);
     if (item is! CardItem) return;
-    // 若已在编辑别的卡片，先提交
-    if (_editingItemId != null && _editingItemId != itemId) {
-      commitEdit();
-    }
+    if (_editingItemId != null) commitEdit();
     _editingItemId = itemId;
+    _editingNodeId = null;
     _textEditController = TextEditingController(text: item.text);
+    notifyListeners();
+  }
+
+  /// 进入导图节点编辑态。非 MindMapItem / 节点不存在则忽略。
+  ///
+  /// 编辑前先克隆整棵旧树作命令的 `oldRoot`——用户改动期间**不就地写** root，
+  /// 提交时才一次性替换（保证 cancel 能真正丢弃）。
+  void beginMindNodeEdit(String itemId, String nodeId) {
+    final CanvasItem? item = document.itemById(itemId);
+    if (item is! MindMapItem) return;
+    final r = findMindNode(item.root, nodeId);
+    if (r.node == null) return;
+    if (_editingItemId != null) commitEdit();
+    _editingItemId = itemId;
+    _editingNodeId = nodeId;
+    _textEditController = TextEditingController(text: r.node!.text);
     notifyListeners();
   }
 
@@ -137,23 +158,60 @@ class CanvasController extends ChangeNotifier {
     if (_editingItemId == null || _textEditController == null) return;
     final String newText = _textEditController!.text;
     final CanvasItem? item = document.itemById(_editingItemId!);
-    if (item is CardItem) {
+    if (item is CardItem && _editingNodeId == null) {
       final String oldText = item.text;
       if (oldText != newText) {
         item.text = newText;
         document.updateCardText(_editingItemId!, oldText, newText);
       }
+    } else if (item is MindMapItem && _editingNodeId != null) {
+      final r = findMindNode(item.root, _editingNodeId!);
+      if (r.node != null && r.node!.text != newText) {
+        final MindNode oldRoot = item.root.clone();
+        r.node!.text = newText; // 就地改
+        item.invalidateLayout();
+        document.updateMindMapTree(item.id, oldRoot, item.root.clone());
+      }
     }
     _endEdit();
   }
 
-  /// 取消编辑（丢弃改动 + 退出编辑态）。
+  /// 导图节点的结构编辑（Enter 同级 / Tab 子级 / Shift+Tab 提升 / Delete 删）。
+  ///
+  /// 统一走"克隆旧树 → 纯函数改 → 落一条命令 → 重排 → 重进新节点编辑态"：
+  /// 一次操作一条撤销，不与文本提交混在一起。返回新节点 id（供 UI 重进编辑）。
+  String? editMindNode(String op, String itemId, String nodeId) {
+    final CanvasItem? item = document.itemById(itemId);
+    if (item is! MindMapItem) return null;
+
+    final MindNode oldRoot = item.root.clone();
+    MindNode? newNode;
+    bool removed = false;
+    switch (op) {
+      case 'sibling':
+        newNode = mindAddSibling(item.root, nodeId);
+      case 'child':
+        newNode = mindAddChild(item.root, nodeId);
+      case 'outdent':
+        newNode = mindIndentLess(item.root, nodeId);
+      case 'delete':
+        removed = mindRemoveNode(item.root, nodeId);
+    }
+    if (newNode == null && !removed) return null;
+    item.invalidateLayout();
+    document.updateMindMapTree(itemId, oldRoot, item.root.clone());
+    // 编辑态由调用方管理（它先 commit/cancel 再重进新节点）。
+    return newNode?.id;
+  }
+
+  /// 取消编辑（丢弃改动 + 退出编辑态）。导图节点的改动本就没写入 root ⇒ 天然丢弃。
   void cancelEdit() {
     _endEdit();
   }
 
   void _endEdit() {
     _editingItemId = null;
+    _editingNodeId = null;
     _textEditController?.dispose();
     _textEditController = null;
     notifyListeners();

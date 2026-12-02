@@ -197,6 +197,72 @@ class MindMapItem extends CanvasItem {
   /// 节点/文本/结构变化后调用：下次绘制重算布局。
   void invalidateLayout() => _layoutCache = null;
 
+  /// 绘制用的「自然坐标 → 世界坐标」等比变换参数（与 [paint] 同一套公式）。
+  /// 节点命中、编辑浮层定位都必须复用它，否则缩放后点不中。
+  ({double scale, Offset origin}) mapTransform() {
+    final MindMapLayout l = layout;
+    if (l.size.width <= 0 || l.size.height <= 0) {
+      return (scale: 0, origin: Offset.zero);
+    }
+    final double s = math.min(
+      rect.width / l.size.width,
+      rect.height / l.size.height,
+    );
+    if (s <= 0) return (scale: 0, origin: Offset.zero);
+    return (
+      scale: s,
+      origin: Offset(
+        rect.left + (rect.width - l.size.width * s) / 2,
+        rect.top + (rect.height - l.size.height * s) / 2,
+      ),
+    );
+  }
+
+  /// 世界坐标命中哪个节点（命中框 = 节点自然矩形经等比缩放后）。
+  ///
+  /// 先 [toLocal] 逆旋转，再按 [mapTransform] 反算自然坐标。遍历顺序为
+  /// **后序**（子节点优先），与绘制顺序一致——重叠时命中最上层的那个。
+  MindNode? nodeAt(Offset world) {
+    final Offset local = toLocal(world);
+    final ({double scale, Offset origin}) t = mapTransform();
+    if (t.scale <= 0) return null;
+    final Offset natural = (local - t.origin) / t.scale;
+    MindNode? hit;
+    void walk(MindNode node) {
+      for (final MindNode c in node.children) {
+        walk(c);
+        if (hit != null) return;
+      }
+      if (hit != null) return;
+      final Offset? p = layout.positions[node.id];
+      if (p == null) return;
+      final Rect box = Rect.fromLTWH(
+        p.dx,
+        p.dy,
+        MindMapMetrics.nodeWidth,
+        MindMapMetrics.nodeHeight,
+      );
+      if (box.contains(natural)) hit = node;
+    }
+
+    walk(root);
+    return hit;
+  }
+
+  /// 节点世界矩形（编辑浮层定位用）；节点不存在返回 null。
+  Rect? nodeRect(String nodeId) {
+    final Offset? p = layout.positions[nodeId];
+    if (p == null) return null;
+    final ({double scale, Offset origin}) t = mapTransform();
+    if (t.scale <= 0) return null;
+    return Rect.fromLTWH(
+      t.origin.dx + p.dx * t.scale,
+      t.origin.dy + p.dy * t.scale,
+      MindMapMetrics.nodeWidth * t.scale,
+      MindMapMetrics.nodeHeight * t.scale,
+    );
+  }
+
   final Map<String, ui.Paragraph> _paragraphs = <String, ui.Paragraph>{};
   final Map<String, String> _paragraphTexts = <String, String>{};
   ui.Color? _paragraphInk;
@@ -383,6 +449,66 @@ class MindMapItem extends CanvasItem {
     colorSlot: canvasColorSlotOf(j['colorSlot']),
     meta: (j['meta'] as Map?)?.cast<String, dynamic>() ?? const {},
   );
+}
+
+// ── 树结构编辑（纯函数，不改原树；调用方负责命令落账 + invalidateLayout） ──
+
+/// 在树里找 [nodeId] 的父节点；根没有父 ⇒ null。
+MindNode? _parentOf(MindNode root, String nodeId) {
+  for (final MindNode c in root.children) {
+    if (c.id == nodeId) return root;
+    final MindNode? found = _parentOf(c, nodeId);
+    if (found != null) return found;
+  }
+  return null;
+}
+
+/// 找节点及其父（一次遍历，编辑操作都要用）。
+({MindNode? node, MindNode? parent}) findMindNode(MindNode root, String id) {
+  if (root.id == id) return (node: root, parent: null);
+  final MindNode? parent = _parentOf(root, id);
+  if (parent == null) return (node: null, parent: null);
+  for (final MindNode c in parent.children) {
+    if (c.id == id) return (node: c, parent: parent);
+  }
+  return (node: null, parent: null);
+}
+
+/// 在 [targetId] 后插入同级节点，返回新节点；根没有同级 ⇒ 返回 null。
+MindNode? mindAddSibling(MindNode root, String targetId, {String text = ''}) {
+  final r = findMindNode(root, targetId);
+  if (r.node == null || r.parent == null) return null;
+  final MindNode node = MindNode(text: text);
+  final int at = r.parent!.children.indexOf(r.node!) + 1;
+  r.parent!.children.insert(at, node);
+  return node;
+}
+
+/// 给 [targetId] 加第一个/新的子节点，返回新节点。
+MindNode? mindAddChild(MindNode root, String targetId, {String text = ''}) {
+  final r = findMindNode(root, targetId);
+  if (r.node == null) return null;
+  final MindNode node = MindNode(text: text);
+  r.node!.children.add(node);
+  return node;
+}
+
+/// 把 [targetId] 提升为父的兄弟（同 `Shift+Tab`）；根或已是顶层 ⇒ null。
+MindNode? mindIndentLess(MindNode root, String targetId) {
+  final r = findMindNode(root, targetId);
+  if (r.node == null || r.parent == null) return null;
+  final MindNode? grand = _parentOf(root, r.parent!.id);
+  if (grand == null) return null;
+  grand.children.add(r.node!);
+  r.parent!.children.remove(r.node!);
+  return r.node;
+}
+
+/// 删除 [targetId] 及其整棵子树；根不可删 ⇒ false。
+bool mindRemoveNode(MindNode root, String targetId) {
+  final r = findMindNode(root, targetId);
+  if (r.node == null || r.parent == null) return false;
+  return r.parent!.children.remove(r.node!);
 }
 
 /// 新建一张默认思维导图（"中心主题" + 两个分支），插入即可见、可拖。
