@@ -508,6 +508,27 @@ class CalendarListResults extends ConsumerWidget {
                     color: Bauhaus.inkMuted(b),
                   ),
                 ),
+                // 2026-12-02：标签的删除统一收归日历页右格结果页——这里正是
+                // 「这个标签下的全部内容」，删除时能看到影响面。只在 tag 目标
+                // 显示（当天视图没有标签可删）；二次确认走 [_confirmDeleteTag]。
+                if (target.kind == CalendarListKind.tag) ...<Widget>[
+                  const SizedBox(width: Tokens.spaceSm),
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: InkWell(
+                      key: const ValueKey<String>('calendar.delete_tag'),
+                      borderRadius: BorderRadius.circular(Tokens.radiusSm),
+                      onTap: () => _confirmDeleteTag(context, ref, target),
+                      child: tabler.Trash(
+                        height: Tokens.iconXs,
+                        width: Tokens.iconXs,
+                        strokeWidth: Tokens.iconStroke,
+                        color: Bauhaus.inkMuted(b),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -550,6 +571,47 @@ class CalendarListResults extends ConsumerWidget {
     );
   }
 
+  /// 删除标签（2026-12-02 用户定：标签的查看/筛选/删除全收归日历页）。
+  ///
+  /// 只在右格停在某个标签时出现；删除口径 = **全库同名一起摘**（笔记页和
+  /// 画布页不豁免），因为右格本就按 `Note.tags.contains` 跨空间筛。
+  /// 二次确认沿用删分组同款 `showDialog` + `AlertDialog`：文案写清影响篇数，
+  /// 避免用户以为只删当前看到的那几篇。删完目标退回当天（标签已不存在）。
+  static Future<void> _confirmDeleteTag(
+    BuildContext context,
+    WidgetRef ref,
+    CalendarListTarget target,
+  ) async {
+    final String? tag = target.kind == CalendarListKind.tag ? target.tag : null;
+    if (tag == null) return;
+    final int count = ref.read(calendarListNotesProvider).length;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('删除标签'),
+        content: Text(
+          '把「$tag」从全部 $count 篇笔记上移除？笔记内容不受影响。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await ref.read(notesProvider.notifier).removeTagFromAll(tag);
+    ref.read(calendarListTargetProvider.notifier).selectDay();
+  }
+
   /// 卡片右键：把这篇移出**当前分组**。
   ///
   /// 日历右格是只读页 ⇒ 只给这一条**结构**动作（内容、标题、正文一个字都不写）。
@@ -588,10 +650,13 @@ class CalendarListResults extends ConsumerWidget {
 ///
 /// 2026-11-09 撤掉 `kind`：形态由 [HomeView.notes] / [HomeView.canvas]
 /// 在视图层收池，再带一个恒为 all 的 facet 只是死参数。
-typedef HomeItemsArgs = ({HomeView view, String? tag});
+typedef HomeItemsArgs = ({HomeView view});
 
-/// 主页卡片网格的取数：**视图范围 + 标签过滤 + 排序**（2026-09-30 从
+/// 主页卡片网格的取数：**视图范围 + 排序**（2026-09-30 从
 /// `_HomeBody._itemsFor` 抽出）。
+///
+/// 2026-12-02：标签过滤已撤（用户定「标签统一在日历页筛/删」）——列表页
+/// 不再按标签过滤，`HomeItemsArgs` 随之去掉 `tag` 字段。
 ///
 /// 为什么做成 provider 而不是 build 里现算：这是**记忆化**的结果——只有
 /// 笔记快照 / 排序方案 / 视图 / 标签四者之一变化才重算；窗口 resize、
@@ -649,14 +714,10 @@ final homeItemsProvider = Provider.autoDispose
         HomeView.calendar => const <Note>[],
       };
       // 「只看收藏」筛选（2026-11-20）：叠加在当前视图上，只列收藏项。
-      final List<Note> fav = ref.watch(favoriteOnlyProvider(space))
+      // 标签筛选 2026-12-02 起统一收归日历页，列表页不再按标签过滤。
+      return ref.watch(favoriteOnlyProvider(space))
           ? scope.where((Note n) => n.promotedAt != null).toList()
           : scope;
-      // 标签筛选是顶栏全局控件 ⇒ 对当前视图生效；未选标签时原样返回。
-      // 有搜索词时不走这里（搜索态由 _SearchResultsView 跨形态渲染）。
-      return args.tag == null
-          ? fav
-          : fav.where((Note n) => n.tags.contains(args.tag)).toList();
     });
 
 /// 超过该体积的画布 content 才把解析丢到后台 Isolate（[compute]）。
@@ -1877,9 +1938,8 @@ class _HomeBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // 2026-11-14 撤掉「全局搜索态覆盖日历」：日历是日记界面，不需要搜索；
-    // Ctrl+K 全局搜索浮层是独立 Overlay，不走这里。这里只留筛选用的标签给
-    // 独立挂载时的「全部 / 收藏」兜底空态用（2026-11-20 起按空间分家）。
-    final String? activeTag = ref.watch(listTagProvider(view.space));
+    // Ctrl+K 全局搜索浮层是独立 Overlay，不走这里。
+    // 2026-12-02：标签筛选已收归日历页，列表页不再有 activeTag。
 
     // ⚠️ 灵感**不由本页渲染**：它是独立的一页纸时间流，由外壳
     // `HomeScreen` 直接挂 `StreamView`（2026-10-17 修：此前挂在这里，而桌面壳
@@ -1914,9 +1974,7 @@ class _HomeBody extends ConsumerWidget {
 
     // 其余视图：卡片网格。取数走 [homeItemsProvider]（记忆化：无关 rebuild
     // 不重排；语义见 provider 文档）。
-    final List<Note> items = ref.watch(
-      homeItemsProvider((view: view, tag: activeTag)),
-    );
+    final List<Note> items = ref.watch(homeItemsProvider((view: view)));
 
     if (items.isEmpty) {
       return Column(
@@ -1926,7 +1984,7 @@ class _HomeBody extends ConsumerWidget {
               view: view,
               hasQuery: false,
               query: '',
-              activeTag: activeTag,
+              activeTag: null,
             ),
           ),
         ],
@@ -2119,10 +2177,7 @@ class _FilterMenuButtonState extends ConsumerState<FilterMenuButton> {
   Future<void> _openMenu() async {
     final NoteSpace space = widget.space;
     final NoteSort currentSort = ref.read(homeSortProvider(space));
-    // 2026-11-21：标签池按空间隔离——画布页只列画布笔记的标签（当前没有打标签
-    // 入口 ⇒ 池空 ⇒ 菜单不显示「标签」区块），笔记页只列笔记的。
-    final List<(String, int)> tags = ref.read(tagsForSpaceProvider(space));
-    final String? activeTag = ref.read(listTagProvider(space));
+    // 2026-12-02：标签筛选已收归日历页，漏斗菜单只剩收藏 + 排序。
 
     // **锚点矩形**（Flutter 官方 PopupMenu 口径，别再手算零宽度点）：
     // 此前用 `RelativeRect.fromLTRB(dx, dy, dx, dy)`（锚点 = 按钮左下角的
@@ -2198,38 +2253,6 @@ class _FilterMenuButtonState extends ConsumerState<FilterMenuButton> {
               ],
             ),
           ),
-        if (tags.isNotEmpty) ...<PopupMenuEntry<void>>[
-          const PopupMenuDivider(),
-          _menuHeader('标签'),
-          // 有选中标签时先给一枚显式的"清除"（否则只能再点同一枚取消）。
-          if (activeTag != null)
-            PopupMenuItem<void>(
-              onTap: () => ref.read(listTagProvider(space).notifier).clear(),
-              child: const Text('全部标签（清除筛选）'),
-            ),
-          for (final (String tag, int count) in tags)
-            PopupMenuItem<void>(
-              // 点已选中的标签 = 取消（沿用旧 chips 的 toggle 语义）。
-              onTap: () =>
-                  ref.read(listTagProvider(space).notifier).toggle(tag),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(tag),
-                  const SizedBox(width: Tokens.spaceXs),
-                  Text('$count', style: Theme.of(context).textTheme.labelSmall),
-                  if (tag == activeTag) ...<Widget>[
-                    const SizedBox(width: Tokens.spaceSm),
-                    const tabler.Check(
-                      height: Tokens.iconMdSm,
-                      width: Tokens.iconMdSm,
-                      strokeWidth: Tokens.iconStroke,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-        ],
       ],
     );
   }

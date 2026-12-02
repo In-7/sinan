@@ -1284,6 +1284,29 @@ class NotesNotifier extends AsyncNotifier<List<Note>> {
     _replaceRow(id);
   }
 
+  /// 从**全库**笔记上摘掉同名标签（2026-12-02 定：标签的查看/筛选/删除
+  /// 统一收归日历页；日历右格按 `Note.tags.contains` 跨空间筛选 ⇒ 删除口径
+  /// 也是全库同名一起摘，笔记页与画布页不豁免）。
+  ///
+  /// 与 [saveTags] 同一口径：只改 tags，不动 `revised_at`（整理元数据不算编辑）。
+  /// 影响多篇 ⇒ 逐条 `updateTags` 后**一次性整表刷新**（不走 [_replaceRow]，避免
+  /// N 次列表重建 + N 次排序）。返回实际改动的篇数（确认框文案用）。
+  Future<int> removeTagFromAll(String tag) async {
+    await _settled();
+    final List<Note> targets = (state.value ?? const <Note>[])
+        .where((Note n) => n.tags.contains(tag))
+        .toList();
+    if (targets.isEmpty) return 0;
+    for (final Note note in targets) {
+      await _store.updateTags(
+        note.id,
+        <String>[for (final String t in note.tags) if (t != tag) t],
+      );
+    }
+    state = AsyncData(_store.allNotes());
+    return targets.length;
+  }
+
   /// 把笔记**归到分组** [name]（2026-11-29 用户定：分组是**单选**结构）。
   ///
   /// 分组在存储上仍是 [Note.tags] 里的同名标签（零迁移），所以"归组"= 抹掉

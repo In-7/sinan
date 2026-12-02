@@ -474,10 +474,9 @@ void main() {
     expect(notes.noteById(jia.id)!.promotedAt, isNull, reason: '点星标必须真的落库取消收藏');
   });
 
-  /// **筛选器是顶栏全局控件**（2026-09-30 合并）：排序与标签同住一个菜单
-  /// （上半排序、下半标签），改排序不必先去任何低频页；标签筛选对**当前
-  /// 视图**生效（跨形态一套池）。
-  testWidgets('筛选菜单：上半排序、下半标签，点选过滤（跨形态一套池）', (WidgetTester tester) async {
+  /// **筛选器是顶栏全局控件**：2026-12-02 起只有排序（收藏在首段），标签
+  /// 筛选与删除统一收归日历页右格结果页——列表漏斗钮不再有标签段。
+  testWidgets('筛选菜单：只有排序，没有标签段（标签统一在日历页）', (WidgetTester tester) async {
     // 宽表面：给筛选弹出菜单与卡片留足命中空间（目的地 2026-10-09 外移后
     // 不再有横排 tab，这里的加宽是给菜单的）。
     tester.view.physicalSize = const Size(1400, 900);
@@ -489,7 +488,7 @@ void main() {
       titles: <String>['甲', '乙'],
     );
 
-    // 标签筛选对**笔记视图**（全部）生效；灵感只收自己的收件箱、不读笔记。
+    // 标签筛选已收归日历页；即便笔记上有标签，列表漏斗菜单也不该露标签段。
     await selectView(tester, container, HomeView.all);
 
     // createNote 新笔记置顶 ⇒ 按标题找，别按下标猜。
@@ -504,11 +503,12 @@ void main() {
 
     final Finder filterButton = find.byTooltip('筛选与排序');
 
-    // ① 一个菜单里同时有排序段和标签段（分段标题各一枚）。
+    // ① 菜单只有收藏段 + 排序段，没有标签段。
     await tester.tap(filterButton);
     await tester.pumpAndSettle();
     expect(find.text('排序'), findsOneWidget, reason: '排序分段标题');
-    expect(find.text('标签'), findsOneWidget, reason: '有标签 ⇒ 标签段出现');
+    expect(find.text('标签'), findsNothing, reason: '标签筛选已收归日历页');
+    expect(menuItem('工作法'), findsNothing, reason: '标签项不再出现在筛选菜单');
     expect(find.text('最近编辑'), findsOneWidget);
     expect(find.text('最近创建'), findsOneWidget);
     expect(find.text('标题 A–Z'), findsOneWidget);
@@ -534,21 +534,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(homeSortProvider(NoteSpace.notes)), NoteSort.revised);
 
-    // ② 标签在**同一枚钮**的下半段：带篇数，点选即过滤。
-    await tester.tap(filterButton);
-    await tester.pumpAndSettle();
-    expect(menuItem('工作法'), findsOneWidget);
-    await tester.tap(menuItem('工作法'));
-    await tester.pumpAndSettle();
+    // ② 列表不再按标签过滤：两篇都在（标签的查看/筛选只在日历页）。
     expect(find.text('甲'), findsOneWidget);
-    expect(find.text('乙'), findsNothing, reason: '无标签的那篇必须被筛掉');
-    // 已选标签 ⇒ 菜单里给一枚显式的"清除"。
-    await tester.tap(filterButton);
-    await tester.pumpAndSettle();
-    expect(menuItem('全部标签（清除筛选）'), findsOneWidget);
-    await tester.tap(menuItem('全部标签（清除筛选）'));
-    await tester.pumpAndSettle();
-    expect(find.text('乙'), findsOneWidget, reason: '清除后无标签的那篇回来');
+    expect(find.text('乙'), findsOneWidget);
   });
 
   testWidgets('排序方案写入 homeSortProvider，且切视图后保留（顶栏筛选器）', (

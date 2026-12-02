@@ -1198,4 +1198,77 @@ void main() {
     await tester.pumpAndSettle();
     expectClear('左列折叠');
   });
+
+  testWidgets('右格删标签：二次确认 + 全库同名一起摘 + 删后回当天', (
+    WidgetTester tester,
+  ) async {
+    // 笔记 + 画布都打同一个标签 ⇒ 删一次两边都摘掉（全库同名口径）。
+    final ProviderContainer container = await pumpCalendar(
+      tester,
+      titles: const <String>['甲笔记'],
+      canvasTitles: const <String>['乙画布'],
+    );
+    final List<Note> all = container.read(notesProvider).value!;
+    for (final Note n in all) {
+      await container
+          .read(notesProvider.notifier)
+          .saveTags(n.id, const <String>['共享标签', '保留标签']);
+    }
+    await tester.pumpAndSettle();
+
+    // 进标签结果页（左列标签云）。
+    final Finder tagRow = find.byKey(
+      const ValueKey<String>('calendar_list_tag_共享标签'),
+    );
+    expect(tagRow, findsOneWidget);
+    await tester.tap(tagRow);
+    await tester.pumpAndSettle();
+    expect(container.read(calendarListTargetProvider).tag, '共享标签');
+    expect(inResults(find.text('甲笔记')), findsOneWidget);
+    expect(inResults(find.text('乙画布')), findsOneWidget);
+
+    // ① 标题行的删除钮：只在 tag 目标出现。
+    final Finder deleteButton = inResults(
+      find.byKey(const ValueKey<String>('calendar.delete_tag')),
+    );
+    expect(deleteButton, findsOneWidget);
+    await tester.tap(deleteButton);
+    await tester.pumpAndSettle();
+
+    // ② 二次确认：文案写清影响篇数；取消不删。
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.textContaining('全部 2 篇'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(notesProvider).value!.every(
+        (Note n) => n.tags.contains('共享标签'),
+      ),
+      isTrue,
+      reason: '取消 ⇒ 标签还在',
+    );
+
+    // ③ 确认 ⇒ 笔记 + 画布的同名标签一起摘，其他标签保留，目标退回当天。
+    await tester.tap(deleteButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+    final List<Note> after = container.read(notesProvider).value!;
+    expect(
+      after.every((Note n) => !n.tags.contains('共享标签')),
+      isTrue,
+      reason: '全库同名一起摘（笔记页 + 画布页都不豁免）',
+    );
+    expect(
+      after.every((Note n) => n.tags.contains('保留标签')),
+      isTrue,
+      reason: '其他标签不受影响',
+    );
+    expect(tagRow, findsNothing, reason: '标签云不再露这个标签');
+    expect(
+      container.read(calendarListTargetProvider).kind,
+      CalendarListKind.day,
+      reason: '删完目标退回当天',
+    );
+  });
 }

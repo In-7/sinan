@@ -255,10 +255,8 @@ class _NoteListColumnState extends ConsumerState<NoteListColumn> {
       navHistoryProvider.select((NavHistoryState s) => s.view),
     );
     final NoteSpace space = view.space;
-    final String? activeTag = ref.watch(listTagProvider(space));
-    final List<Note> items = ref.watch(
-      homeItemsProvider((view: view, tag: activeTag)),
-    );
+    // 标签筛选 2026-12-02 起统一收归日历页，列表页不再按标签过滤。
+    final List<Note> items = ref.watch(homeItemsProvider((view: view)));
     final String? selectedId = ref.watch(selectedNoteIdProvider);
 
     // 页内过滤：读本空间的搜索态（词不在本 State 里，切视图各归各家）。

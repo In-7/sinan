@@ -87,18 +87,16 @@ void main() {
     db.close();
   });
 
-  List<String> ids(HomeView view, {String? tag}) => container
-      .read(homeItemsProvider((view: view, tag: tag)))
+  List<String> ids(HomeView view) => container
+      .read(homeItemsProvider((view: view)))
       .map((Note n) => n.id)
       .toList();
 
-  test('语义：全部按最近编辑倒序；视图与标签各管各的池子', () {
+  test('语义：全部按最近编辑倒序；视图分池，不再按标签过滤', () {
     expect(ids(HomeView.all), <String>['n2', 'n1', 'cv1', 'fav']);
     // 形态分池在**视图层**（2026-11-09 撤掉冗余的形态 facet）。
     expect(ids(HomeView.notes), <String>['n2', 'n1', 'fav']);
     expect(ids(HomeView.canvas), <String>['cv1']);
-    expect(ids(HomeView.all, tag: '工作'), <String>['n1']);
-    expect(ids(HomeView.all, tag: '不存在的标签'), <String>[]);
   });
 
   test('收藏视图固定"最近收藏在前"，不跟本空间排序', () {
@@ -124,7 +122,7 @@ void main() {
   });
 
   test('记忆化：入参不变重复读是同一实例；排序变了才重算', () {
-    const HomeItemsArgs args = (view: HomeView.all, tag: null);
+    const HomeItemsArgs args = (view: HomeView.all);
 
     // listen 住条目（autoDispose 不会在两次读之间释放）。
     final sub = container.listen(homeItemsProvider(args), (_, _) {});

@@ -66,19 +66,6 @@ void main() {
     );
   });
 
-  test('标签筛选：两空间各自独立，toggle 语义不变', () {
-    container.read(listTagProvider(NoteSpace.notes).notifier).toggle('工作');
-    expect(container.read(listTagProvider(NoteSpace.notes)), '工作');
-    expect(container.read(listTagProvider(NoteSpace.canvas)), isNull);
-
-    container.read(listTagProvider(NoteSpace.canvas).notifier).toggle('画布');
-    expect(container.read(listTagProvider(NoteSpace.canvas)), '画布');
-    // 点已选中的 = 取消。
-    container.read(listTagProvider(NoteSpace.notes).notifier).toggle('工作');
-    expect(container.read(listTagProvider(NoteSpace.notes)), isNull);
-    expect(container.read(listTagProvider(NoteSpace.canvas)), '画布');
-  });
-
   test('页内搜索：词与展开态各自独立，close 只清本空间', () {
     container
         .read(listSearchProvider(NoteSpace.notes).notifier)

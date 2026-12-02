@@ -89,7 +89,7 @@ void main() {
 
     // 列表实际渲染顺序（与列表列同一个 [homeItemsProvider] ⇒ 自洽）。
     final List<Note> ordered = container.read(
-      homeItemsProvider((view: HomeView.all, tag: null)),
+      homeItemsProvider((view: HomeView.all)),
     );
     expect(ordered.length, 3, reason: '三篇都在列表里');
     expect(find.byType(NoteListColumn), findsOneWidget, reason: '宽面列表常开');

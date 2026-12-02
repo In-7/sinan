@@ -300,30 +300,11 @@ final searchNotifierProvider = NotifierProvider<SearchNotifier, SearchState>(
 // ── 列表空间各自的筛选 / 搜索数据（2026-11-20 用户定）────────────────────
 //
 // 笔记页与画布页共用 [NoteListColumn] 这套**样式模板**，但数据各自一份：
-// 在笔记页选的标签 / 排序 / 搜索词不带到画布页，切回来还在。三者都是
+// 在笔记页选的排序 / 搜索词不带到画布页，切回来还在。二者都是
 // NotifierProvider.family，key = [NoteSpace]（两值，轻量分家）。
-
-/// 列表的**标签筛选**（注意与 [SearchState.activeTag] 区分：那是全局搜索自己的
-/// 标签视图，本 provider 只服务列表漏斗钮）。`null` = 不过滤。
-final listTagProvider = NotifierProvider.family<
-  ListTagNotifier,
-  String?,
-  NoteSpace
->(ListTagNotifier.new);
-
-class ListTagNotifier extends Notifier<String?> {
-  ListTagNotifier(this.space);
-
-  final NoteSpace space;
-
-  @override
-  String? build() => null;
-
-  /// 点已选中的 = 取消（沿用旧 chips 的 toggle 语义）。
-  void toggle(String tag) => state = state == tag ? null : tag;
-
-  void clear() => state = null;
-}
+//
+// 标签筛选 2026-12-02 起统一收归日历页（查看 + 删除都在右格结果页），列表
+// 漏斗钮不再有标签段 ⇒ `listTagProvider` / `ListTagNotifier` 已删除。
 
 /// 列表**页内搜索**的状态：只过滤当前列表（标题 + 摘要内存 contains），
 /// 刻意不碰全局检索。放在 provider 而非 State 是为了按 [NoteSpace] 分家——

@@ -92,7 +92,7 @@ void main() {
     // 点首行建立键盘锚（焦点落在行上，但键盘高亮模式还没开）。
     // 40 篇同毫秒创建 ⇒ 排序按兜底 id，不假设"笔记 0"在最前。
     final List<Note> ordered = container.read(
-      homeItemsProvider((view: HomeView.all, tag: null)),
+      homeItemsProvider((view: HomeView.all)),
     );
     await tester.tap(find.text(ordered.first.title));
     await tester.pumpAndSettle();
@@ -125,7 +125,7 @@ void main() {
         .state<ScrollableState>(listScroll)
         .position;
     final List<Note> ordered = container.read(
-      homeItemsProvider((view: HomeView.all, tag: null)),
+      homeItemsProvider((view: HomeView.all)),
     );
 
     // 先滚到底部，点最后一行建立焦点（模拟用户从下往上）。
