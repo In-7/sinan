@@ -1547,13 +1547,20 @@ class _TagChip extends StatelessWidget {
                   ),
                   const SizedBox(width: Tokens.spaceXs),
                   if (managing)
-                    tabler.X(
-                      height: Tokens.iconXxs,
-                      width: Tokens.iconXxs,
-                      strokeWidth: Tokens.iconStroke,
-                      colorFilter: ui.ColorFilter.mode(
-                        theme.colorScheme.error,
-                        ui.BlendMode.srcIn,
+                    // 与篇数同档：iconXs(14 框 ≈ 10.5px 视觉) 对 labelSmall
+                    //（约 11px 字高）——用户实报 iconXxs(10) 太小看不清。
+                    // 不改变 chip 尺寸：Row 高度仍由 labelMedium 那行决定。
+                    Tooltip(
+                      message: '删除标签',
+                      excludeFromSemantics: true,
+                      child: tabler.X(
+                        height: Tokens.iconXs,
+                        width: Tokens.iconXs,
+                        strokeWidth: Tokens.iconStroke,
+                        colorFilter: ui.ColorFilter.mode(
+                          theme.colorScheme.error,
+                          ui.BlendMode.srcIn,
+                        ),
                       ),
                     )
                   else

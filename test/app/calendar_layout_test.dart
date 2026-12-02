@@ -1247,6 +1247,24 @@ void main() {
       findsNothing,
       reason: '篇数在管理模式下不显示',
     );
+    // × 与篇数同档（iconXs=14 框 ≈ 10.5px 视觉，对 labelSmall 约 11px 字高），
+    // 且必须带 tooltip（用户实报 10 框太小 + 无提示）。
+    final RenderBox chipXBox = tester.renderObject<RenderBox>(chipX);
+    expect(
+      chipXBox.size.width,
+      closeTo(Tokens.iconXs, 0.5),
+      reason: '× 不能退回 iconXxs(10)——太小看不清',
+    );
+    expect(
+      find.ancestor(
+        of: chipX,
+        matching: find.byWidgetPredicate(
+          (Widget w) => w is Tooltip && w.message == '删除标签',
+        ),
+      ),
+      findsOneWidget,
+      reason: '× 必须带「删除标签」tooltip',
+    );
 
     // ② 二次确认：文案写清影响篇数；取消不删。
     await tester.tap(tagRow);
