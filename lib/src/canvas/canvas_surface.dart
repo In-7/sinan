@@ -243,6 +243,11 @@ class _CanvasSurfaceState extends State<CanvasSurface> {
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    // ⚠️ 编辑态（卡片 / 导图节点）下，键盘归浮层的 TextField 全权处理。
+    // 这里若继续执行 deleteSelection()，TextField 没消费的 Delete 会冒泡到
+    // 本祖先 ⇒ **按一次删除键就把整张导图 item 删掉**（2026-12-02 用户实报）。
+    // 祖先一律吞掉（handled），不让任何快捷键穿透到画布全局。
+    if (widget.controller.isEditing) return KeyEventResult.handled;
     if (event.logicalKey == LogicalKeyboardKey.space) {
       widget.controller.setSpacePanning(event is KeyDownEvent);
       return KeyEventResult.handled;

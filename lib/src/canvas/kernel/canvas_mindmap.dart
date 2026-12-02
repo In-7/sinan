@@ -191,6 +191,10 @@ class MindMapItem extends CanvasItem {
 
   MindMapLayout? _layoutCache;
 
+  /// 编辑态下隐藏文字的节点 id（浮层 TextField 接管绘制，避免两层文字叠加）。
+  /// 不进序列化（纯 UI 瞬态）。
+  String? hiddenTextNodeId;
+
   /// 布局（惰性 + 缓存；树变化时由 [invalidateLayout] 失效）。
   MindMapLayout get layout => _layoutCache ??= layoutMindMap(root);
 
@@ -359,7 +363,8 @@ class MindMapItem extends CanvasItem {
         );
         canvas.drawRRect(box, fill);
         canvas.drawRRect(box, edge);
-        if (node.text.isNotEmpty) {
+        // 编辑态下该节点的文字由浮层 TextField 接管，这里不画（否则双层叠加）。
+        if (node.text.isNotEmpty && node.id != hiddenTextNodeId) {
           const double textH =
               MindMapMetrics.fontSize * MindMapMetrics.lineHeight;
           canvas.drawParagraph(

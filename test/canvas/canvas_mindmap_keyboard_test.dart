@@ -107,6 +107,56 @@ void main() {
     expect(c.isEditing, isFalse);
   });
 
+  testWidgets('编辑浮层逐像素贴合节点文字区，原节点文字被隐藏', (tester) async {
+    final (_, CanvasController c, MindMapItem item) = await pump(tester);
+    c.beginMindNodeEdit(item.id, 'a');
+    await tester.pump();
+
+    // ① 原节点文字由 paint 隐藏（hiddenTextNodeId 标记）。
+    expect(item.hiddenTextNodeId, 'a');
+
+    // ② 浮层左缘 = 节点屏幕左缘 + textPadding*scale；宽 = 节点宽 - 2*pad。
+    final Rect nodeScreen = Rect.fromPoints(
+      c.camera.worldToScreen(item.nodeRect('a')!.topLeft),
+      c.camera.worldToScreen(item.nodeRect('a')!.bottomRight),
+    );
+    final Finder input = find.byKey(const ValueKey<String>('mind-node-editor'));
+    expect(tester.getRect(input).left,
+        closeTo(nodeScreen.left + MindMapMetrics.textPadding * c.camera.scale, 0.5));
+    expect(
+      tester.getRect(input).width,
+      closeTo(
+        nodeScreen.width - 2 * MindMapMetrics.textPadding * c.camera.scale,
+        0.5,
+      ),
+    );
+
+    c.cancelEdit();
+    await tester.pump();
+    expect(item.hiddenTextNodeId, isNull, reason: '退出编辑后原文字恢复');
+  });
+
+  testWidgets('非空文本按 Delete 不删整张导图（祖先守卫）', (tester) async {
+    final (_, CanvasController c, MindMapItem item) = await pump(tester);
+    c.beginMindNodeEdit(item.id, 'a');
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('mind-node-editor')),
+      '甲乙',
+    );
+    // 光标在末尾按 Delete：TextField 无字符可删 ⇒ 事件冒泡。祖先必须吞掉，
+    // 否则 CanvasSurface.deleteSelection() 会把整张导图 item 删掉。
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(
+      c.document.itemById(item.id),
+      isNotNull,
+      reason: '编辑态 Delete 绝不能删掉导图 item',
+    );
+    // 文本没提交 ⇒ 树里还是旧值（TextField 内部的 '甲' 只是编辑草稿）。
+    expect(item.root.children.first.text, '甲');
+  });
+
   testWidgets('Esc 取消文本改动', (tester) async {
     final (_, CanvasController c, MindMapItem item) = await pump(tester);
     c.beginMindNodeEdit(item.id, 'b');

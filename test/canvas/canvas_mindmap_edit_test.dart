@@ -2,6 +2,7 @@ import 'dart:ui' show Offset, Rect;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
+import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/canvas/kernel/canvas_mindmap.dart';
 
 /// 思维导图节点编辑闸门（第一步：编辑 UI + 块化前的地基）。
@@ -98,6 +99,32 @@ void main() {
       expect(findMindNode(item.root, 'a').node, isNull);
       expect(findMindNode(item.root, 'a1').node, isNull, reason: '子树一起删');
       expect(mindRemoveNode(item.root, 'root'), isFalse);
+    });
+  });
+
+  group('框选粒度（2026-12-02 用户定：框选选 item，不选节点）', () {
+    test('框选矩形只圈到一个节点区域 ⇒ itemsIn 返回整张导图 item', () {
+      final CanvasController c = CanvasController();
+      addTearDown(c.dispose);
+      final MindMapItem item = newItem();
+      c.document.addItem(item);
+      final Offset nodeCenter = item.nodeRect('a')!.center;
+      final Rect marquee = Rect.fromCircle(center: nodeCenter, radius: 3);
+      final List<CanvasItem> hit = c.document.itemsIn(marquee);
+      expect(hit, <CanvasItem>[item]);
+      expect(hit.single is MindMapItem, isTrue,
+          reason: '框选选的是容器 item，不是内部节点');
+    });
+
+    test('框选矩形在导图外 ⇒ itemsIn 不选中导图', () {
+      final CanvasController c = CanvasController();
+      addTearDown(c.dispose);
+      final MindMapItem item = newItem();
+      c.document.addItem(item);
+      expect(
+        c.document.itemsIn(Rect.fromCircle(center: const Offset(-50, -50), radius: 5)),
+        isEmpty,
+      );
     });
   });
 

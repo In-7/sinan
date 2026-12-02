@@ -149,6 +149,8 @@ class CanvasController extends ChangeNotifier {
     if (_editingItemId != null) commitEdit();
     _editingItemId = itemId;
     _editingNodeId = nodeId;
+    // 隐藏原节点文字：浮层 TextField 会逐像素接管它的位置。
+    item.hiddenTextNodeId = nodeId;
     _textEditController = TextEditingController(text: r.node!.text);
     notifyListeners();
   }
@@ -210,6 +212,10 @@ class CanvasController extends ChangeNotifier {
   }
 
   void _endEdit() {
+    final CanvasItem? item = _editingItemId == null
+        ? null
+        : document.itemById(_editingItemId!);
+    if (item is MindMapItem) item.hiddenTextNodeId = null;
     _editingItemId = null;
     _editingNodeId = null;
     _textEditController?.dispose();

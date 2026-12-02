@@ -232,6 +232,7 @@ class _CanvasViewState extends State<CanvasView> {
                     controller: controller,
                     backgroundColor: widget.backgroundColor,
                     accentColor: widget.accentColor,
+                    inkColor: widget.inkColor,
                   ),
               ],
             );
@@ -291,11 +292,15 @@ class _CardTextEditor extends StatelessWidget {
     required this.controller,
     required this.backgroundColor,
     required this.accentColor,
+    required this.inkColor,
   });
 
   final CanvasController controller;
   final Color backgroundColor;
   final Color accentColor;
+
+  /// 与导图段落同色的墨色（由 CanvasView 的 inkColor 注入）。
+  final Color inkColor;
 
   @override
   Widget build(BuildContext context) {
@@ -315,14 +320,22 @@ class _CardTextEditor extends StatelessWidget {
     final Rect screenRect = Rect.fromPoints(topLeft, bottomRight);
 
     // 字号随缩放调整（保持视觉一致）
-    final double fontSize = nodeId != null
-        ? MindMapMetrics.fontSize * controller.camera.scale
-        : 14 * controller.camera.scale;
+    final double scale = controller.camera.scale;
+    final bool isNode = nodeId != null;
+    final double fontSize = isNode
+        ? MindMapMetrics.fontSize * scale
+        : 14 * scale;
+
+    // 导图节点：原节点文字由 paint 隐藏（hiddenTextNodeId），浮层TextField
+    // 必须**逐像素接管**它的位置——左缘对齐原段落的 textPadding，宽度去掉
+    // 两侧 padding，透明无边框（边框/底色由原节点绘制负责）。
+    // 卡片仍用原有带边框样式（select→再点编辑）。
+    final double leftPad = isNode ? MindMapMetrics.textPadding * scale : 0;
 
     return Positioned(
-      left: screenRect.left,
+      left: screenRect.left + leftPad,
       top: screenRect.top,
-      width: screenRect.width,
+      width: screenRect.width - leftPad * 2,
       height: screenRect.height,
       child: Material(
         color: Colors.transparent,
@@ -421,32 +434,44 @@ class _CardTextEditor extends StatelessWidget {
             controller: controller.textEditController,
             autofocus: true,
             // 导图节点是单行渲染 ⇒ 单行输入（Enter 走结构操作，不换行）。
-            maxLines: nodeId != null ? 1 : null,
-            expands: nodeId == null,
-            textAlignVertical: TextAlignVertical.top,
+            maxLines: isNode ? 1 : null,
+            expands: !isNode,
+            // 导图节点：原段落按 nodeHeight 垂直居中（见 _paintNodes），
+            // 浮层 center + 零 padding 才能逐像素重合；卡片沿用顶部对齐。
+            textAlignVertical:
+                isNode ? TextAlignVertical.center : TextAlignVertical.top,
+            textAlign: isNode ? TextAlign.center : TextAlign.start,
             style: TextStyle(
               fontSize: fontSize,
-              color: Theme.of(context).colorScheme.onSurface,
-              height: 1.4,
+              color: inkColor,
+              height: isNode ? MindMapMetrics.lineHeight : 1.4,
             ),
-            decoration: InputDecoration(
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(4),
-                borderSide: BorderSide(color: accentColor, width: 2),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(4),
-                borderSide: BorderSide(color: accentColor, width: 2),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(4),
-                borderSide: BorderSide(color: accentColor, width: 2),
-              ),
-              contentPadding: EdgeInsets.all(8 * controller.camera.scale),
-              fillColor: backgroundColor,
-              filled: true,
-              isDense: true,
-            ),
+            decoration: isNode
+                ? const InputDecoration(
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
+                    isDense: true,
+                  )
+                : InputDecoration(
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: BorderSide(color: accentColor, width: 2),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: BorderSide(color: accentColor, width: 2),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: BorderSide(color: accentColor, width: 2),
+                    ),
+                    contentPadding: EdgeInsets.all(8 * scale),
+                    fillColor: backgroundColor,
+                    filled: true,
+                    isDense: true,
+                  ),
             onTapOutside: (_) => controller.commitEdit(),
           ),
         ),
