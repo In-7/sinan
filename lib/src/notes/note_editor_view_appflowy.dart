@@ -43,6 +43,7 @@ import '../editor/blocks/ref_block_component.dart';
 import '../editor/blocks/toggle_block_component.dart';
 import '../editor/keys/image_arrow_commands.dart';
 import '../editor/keys/block_clipboard.dart';
+import '../editor/keys/block_outdent_command.dart';
 import '../editor/toolbar/fixed_toolbar.dart';
 import '../editor/toolbar/slash_menu_items.dart';
 import '../editor/panels/backlink_panel.dart';
@@ -1919,6 +1920,11 @@ class _NoteEditorViewAppFlowyState
                   sinanBlockCopyCommand,
                   sinanBlockCutCommand,
                   sinanBlockPasteCommand,
+                  // Shift+Tab 提升非白名单块（图片/代码/表格/callout）：官方
+                  // outdentCommand 对它们吞键不做事，见命令文件说明。
+                  // **必须排在标准表之前**（先命中先赢）；白名单块返回 ignored
+                  // 交回官方，两套语义不冲突。
+                  sinanOutdentCommand,
                   // 智能粘贴（Ctrl+V）：**必须排在官方 paste 之前**（先命中先赢），
                   // 并把官方那条从标准表里摘掉，避免两条 ctrl+v 并存。
                   // 逻辑：剪贴板是图 ⇒ 落盘 + 插图；否则回退「粘贴 URL 自动转链」/

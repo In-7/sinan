@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey, Ph
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sinan/src/editor/blocks/toggle_block_component.dart';
+import 'package:sinan/src/editor/keys/block_outdent_command.dart';
 import 'package:sinan/src/editor/toolbar/fixed_toolbar.dart';
 import 'package:sinan/src/editor/toolbar/link_toolbar_item.dart';
 
@@ -29,6 +30,7 @@ void main() {
   /// 这里以导出的静态命令为准）。
   List<CommandShortcutEvent> allCommands() => <CommandShortcutEvent>[
     ...standardCommandShortcutEvents,
+    sinanOutdentCommand,
     sinanPasteCommand,
     toggleToggleListCommand,
     sinanBulletedListCommand,
