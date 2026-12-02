@@ -1233,6 +1233,14 @@ void main() {
       const ValueKey<String>('calendar.manage_tags'),
     );
     expect(manageButton, findsOneWidget);
+    expect(
+      find.descendant(
+        of: manageButton,
+        matching: find.byWidgetPredicate((Widget w) => w is tabler.EditBulk),
+      ),
+      findsOneWidget,
+      reason: '管理钮用「批量编辑」图标（复选框 + 铅笔），不是纯铅笔',
+    );
     expect(inResults(find.byKey(const ValueKey<String>('calendar.delete_tag'))),
         findsNothing, reason: '右格删标签入口已撤，统一到左列管理');
     await tester.tap(manageButton);

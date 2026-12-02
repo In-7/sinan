@@ -1698,7 +1698,9 @@ class _CalendarSectionHeaderState extends State<_CalendarSectionHeader> {
 
 /// 「标签」段标题最右侧的**常驻**管理钮（2026-12-02 用户定）。
 ///
-/// 铅笔 = 进入批量管理（chip 上的篇数变 ×）；进入后原位变对勾 = 完成。
+/// `tabler.EditBulk`（三枚复选框 + 铅笔 = 批量修改）= 进入批量管理（chip 上
+/// 的篇数变 ×）；进入后原位变对勾 = 完成。比纯铅笔多「批量」语义、比齿轮
+/// 多「改条目」语义（用户换图标时选的）。
 /// 图标走 [Tokens.iconSm]（18 框，应用侧主力档），与分组的 hover「+」同档，
 /// 但**不跟随 hover**——用户刚否掉了「藏在结果页里不好找」的删除入口。
 class _ManageTagsButton extends StatelessWidget {
@@ -1737,7 +1739,7 @@ class _ManageTagsButton extends StatelessWidget {
                       ui.BlendMode.srcIn,
                     ),
                   )
-                : tabler.Pencil(
+                : tabler.EditBulk(
                     height: Tokens.iconSm,
                     width: Tokens.iconSm,
                     strokeWidth: Tokens.iconStroke,
