@@ -1199,7 +1199,7 @@ void main() {
     expectClear('左列折叠');
   });
 
-  testWidgets('右格删标签：二次确认 + 全库同名一起摘 + 删后回当天', (
+  testWidgets('管理模式删标签：× 取代篇数 + 二次确认 + 全库同名一起摘', (
     WidgetTester tester,
   ) async {
     // 笔记 + 画布都打同一个标签 ⇒ 删一次两边都摘掉（全库同名口径）。
@@ -1227,15 +1227,30 @@ void main() {
     expect(inResults(find.text('甲笔记')), findsOneWidget);
     expect(inResults(find.text('乙画布')), findsOneWidget);
 
-    // ① 标题行的删除钮：只在 tag 目标出现。
-    final Finder deleteButton = inResults(
-      find.byKey(const ValueKey<String>('calendar.delete_tag')),
+    // ① 标签段标题的常驻管理钮（不是三点、不靠 hover）：点进去 chip 的篇数
+    //    变红色 ×，右格不再有删除钮。
+    final Finder manageButton = find.byKey(
+      const ValueKey<String>('calendar.manage_tags'),
     );
-    expect(deleteButton, findsOneWidget);
-    await tester.tap(deleteButton);
+    expect(manageButton, findsOneWidget);
+    expect(inResults(find.byKey(const ValueKey<String>('calendar.delete_tag'))),
+        findsNothing, reason: '右格删标签入口已撤，统一到左列管理');
+    await tester.tap(manageButton);
     await tester.pumpAndSettle();
+    final Finder chipX = find.descendant(
+      of: tagRow,
+      matching: find.byWidgetPredicate((Widget w) => w is tabler.X),
+    );
+    expect(chipX, findsOneWidget, reason: '管理模式下篇数变 ×');
+    expect(
+      find.descendant(of: tagRow, matching: find.text('2')),
+      findsNothing,
+      reason: '篇数在管理模式下不显示',
+    );
 
     // ② 二次确认：文案写清影响篇数；取消不删。
+    await tester.tap(tagRow);
+    await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.textContaining('全部 2 篇'), findsOneWidget);
     await tester.tap(find.text('取消'));
@@ -1249,7 +1264,7 @@ void main() {
     );
 
     // ③ 确认 ⇒ 笔记 + 画布的同名标签一起摘，其他标签保留，目标退回当天。
-    await tester.tap(deleteButton);
+    await tester.tap(tagRow);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '删除'));
     await tester.pumpAndSettle();
@@ -1269,6 +1284,36 @@ void main() {
       container.read(calendarListTargetProvider).kind,
       CalendarListKind.day,
       reason: '删完目标退回当天',
+    );
+
+    // ④「保留标签」还在 ⇒ 管理模式保留；再删掉它 ⇒ 标签清空自动退出管理态。
+    expect(
+      find.byKey(const ValueKey<String>('calendar.manage_tags')),
+      findsOneWidget,
+    );
+    final Finder keepTag = find.byKey(
+      const ValueKey<String>('calendar_list_tag_保留标签'),
+    );
+    expect(
+      find.descendant(
+        of: keepTag,
+        matching: find.byWidgetPredicate((Widget w) => w is tabler.X),
+      ),
+      findsOneWidget,
+      reason: '另一枚标签仍在管理态',
+    );
+    await tester.tap(keepTag);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate((Widget w) {
+        final Object? key = w.key;
+        return key is ValueKey<String> &&
+            key.value == 'calendar.manage_tags';
+      }),
+      findsNothing,
+      reason: '标签清空 ⇒ 标签段整段消失，管理模式自然退出',
     );
   });
 }

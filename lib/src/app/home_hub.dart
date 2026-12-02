@@ -452,6 +452,51 @@ String calendarListEmptyText(CalendarListTarget target) =>
 
 /// **日历右格的结果页**（2026-11-28 用户定）：左列纯导航，结果到右侧整格看。
 ///
+/// 删除标签（2026-12-02 用户定：标签的查看/筛选/删除全收归日历页）。
+///
+/// 入口在左列标签段的**管理模式**（标题常驻管理钮 → chip 数字变 ×），不藏在
+/// 右格里。删除口径 = **全库同名一起摘**（笔记页和画布页不豁免），因为标签
+/// 本就跨空间共用命名空间。二次确认沿用删分组同款 `showDialog` + `AlertDialog`：
+/// 文案写清影响篇数，避免用户以为只删当前看到的那几篇。
+/// 删完若右格正停在该标签 ⇒ 退回当天（标签已不存在）。
+Future<void> _confirmDeleteTag(
+  BuildContext context,
+  WidgetRef ref,
+  String tag,
+) async {
+  final int count = ref
+      .read(notesProvider)
+      .value
+      ?.where((Note n) => n.tags.contains(tag))
+      .length ?? 0;
+  final bool? confirmed = await showDialog<bool>(
+    context: context,
+    builder: (BuildContext ctx) => AlertDialog(
+      title: const Text('删除标签'),
+      content: Text('把「$tag」从全部 $count 篇笔记上移除？笔记内容不受影响。'),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: FilledButton.styleFrom(
+            foregroundColor: Theme.of(ctx).colorScheme.error,
+          ),
+          child: const Text('删除'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  await ref.read(notesProvider.notifier).removeTagFromAll(tag);
+  final CalendarListTarget target = ref.read(calendarListTargetProvider);
+  if (target.kind == CalendarListKind.tag && target.tag == tag) {
+    ref.read(calendarListTargetProvider.notifier).selectDay();
+  }
+}
+
 /// 复用主页卡片网格 [_CardsGrid]——右格宽度下自动排 2–3 列，卡片比左列行宽
 /// 得多，画布也能完整展示鸟瞰。只读：不传 `onUnfavorite`，卡片点开仍走
 /// [locateProvider] 这条唯一跳转通道。
@@ -508,27 +553,8 @@ class CalendarListResults extends ConsumerWidget {
                     color: Bauhaus.inkMuted(b),
                   ),
                 ),
-                // 2026-12-02：标签的删除统一收归日历页右格结果页——这里正是
-                // 「这个标签下的全部内容」，删除时能看到影响面。只在 tag 目标
-                // 显示（当天视图没有标签可删）；二次确认走 [_confirmDeleteTag]。
-                if (target.kind == CalendarListKind.tag) ...<Widget>[
-                  const SizedBox(width: Tokens.spaceSm),
-                  SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: InkWell(
-                      key: const ValueKey<String>('calendar.delete_tag'),
-                      borderRadius: BorderRadius.circular(Tokens.radiusSm),
-                      onTap: () => _confirmDeleteTag(context, ref, target),
-                      child: tabler.Trash(
-                        height: Tokens.iconXs,
-                        width: Tokens.iconXs,
-                        strokeWidth: Tokens.iconStroke,
-                        color: Bauhaus.inkMuted(b),
-                      ),
-                    ),
-                  ),
-                ],
+                // 标签删除入口 2026-12-02 改到左列标签段的管理模式（用户实报
+                // 这个右格按钮"不好找"）——右格回到纯只读结果页。
               ],
             ),
           ),
@@ -569,47 +595,6 @@ class CalendarListResults extends ConsumerWidget {
         ),
       ],
     );
-  }
-
-  /// 删除标签（2026-12-02 用户定：标签的查看/筛选/删除全收归日历页）。
-  ///
-  /// 只在右格停在某个标签时出现；删除口径 = **全库同名一起摘**（笔记页和
-  /// 画布页不豁免），因为右格本就按 `Note.tags.contains` 跨空间筛。
-  /// 二次确认沿用删分组同款 `showDialog` + `AlertDialog`：文案写清影响篇数，
-  /// 避免用户以为只删当前看到的那几篇。删完目标退回当天（标签已不存在）。
-  static Future<void> _confirmDeleteTag(
-    BuildContext context,
-    WidgetRef ref,
-    CalendarListTarget target,
-  ) async {
-    final String? tag = target.kind == CalendarListKind.tag ? target.tag : null;
-    if (tag == null) return;
-    final int count = ref.read(calendarListNotesProvider).length;
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('删除标签'),
-        content: Text(
-          '把「$tag」从全部 $count 篇笔记上移除？笔记内容不受影响。',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(
-              foregroundColor: Theme.of(ctx).colorScheme.error,
-            ),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    await ref.read(notesProvider.notifier).removeTagFromAll(tag);
-    ref.read(calendarListTargetProvider.notifier).selectDay();
   }
 
   /// 卡片右键：把这篇移出**当前分组**。
@@ -978,6 +963,9 @@ class _CalendarListsState extends ConsumerState<_CalendarLists> {
   bool _groupsExpanded = true;
   bool _tagsExpanded = true;
   bool _showAllTags = false;
+  // 标签管理模式（2026-12-02 用户定）：标题右侧常驻「管理」钮进入，
+  // 此时 chip 上的篇数变红色 ×、点击 = 删除（确认后全库同名一起摘）。
+  bool _managingTags = false;
 
   // 「+」新建分组：就地一行输入框，不弹窗（2026-11-28 用户定「简单且直接」）。
   bool _creating = false;
@@ -1002,6 +990,13 @@ class _CalendarListsState extends ConsumerState<_CalendarLists> {
   @override
   Widget build(BuildContext context) {
     final WidgetRef ref = this.ref;
+    // 标签被删光 ⇒ 自动退出管理模式（否则状态残留：下次新建标签后标签段
+    // 一出现就直接是删除态，用户会误以为标签天生带 ×）。
+    ref.listen(notesProvider, (_, AsyncValue<List<Note>> next) {
+      if (!_managingTags) return;
+      final bool anyTag = next.value?.any((Note n) => n.tags.isNotEmpty) ?? false;
+      if (!anyTag) setState(() => _managingTags = false);
+    });
     final CalendarListSummary summary = ref.watch(calendarListSummaryProvider);
     final CalendarListTarget target = ref.watch(calendarListTargetProvider);
     // 自建分组的名单（内置三项不在里面）——只有它们能右键删除。
@@ -1030,6 +1025,9 @@ class _CalendarListsState extends ConsumerState<_CalendarLists> {
             title: '标签',
             expanded: _tagsExpanded,
             onToggle: () => setState(() => _tagsExpanded = !_tagsExpanded),
+            // 常驻管理钮（不跟随 hover——用户刚否掉右格那个"不好找"的删除）。
+            onManage: () => setState(() => _managingTags = !_managingTags),
+            managing: _managingTags,
             children: _tagRows(summary: summary, target: target),
           ),
       ],
@@ -1125,7 +1123,10 @@ class _CalendarListsState extends ConsumerState<_CalendarLists> {
                         target.tag == stat.tag,
                     // 极长的标签也只在可用宽内截断，不撑破 240 列。
                     maxWidth: constraints.maxWidth,
-                    onTap: () => _openTag(notifier, stat.tag),
+                    managing: _managingTags,
+                    onTap: _managingTags
+                        ? () => _confirmDeleteTag(context, ref, stat.tag)
+                        : () => _openTag(notifier, stat.tag),
                   ),
               ],
             );
@@ -1153,6 +1154,8 @@ class _CalendarListsState extends ConsumerState<_CalendarLists> {
     required VoidCallback onToggle,
     required List<Widget> children,
     VoidCallback? onAdd,
+    VoidCallback? onManage,
+    bool managing = false,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1165,6 +1168,8 @@ class _CalendarListsState extends ConsumerState<_CalendarLists> {
           expanded: expanded,
           onToggle: onToggle,
           onAdd: onAdd,
+          onManage: onManage,
+          managing: managing,
         ),
         // 分组标题与首行之间留一档呼吸，标题不贴着条目。
         const SizedBox(height: Tokens.spaceXs),
@@ -1477,6 +1482,7 @@ class _TagChip extends StatelessWidget {
     required this.active,
     required this.maxWidth,
     required this.onTap,
+    this.managing = false,
   });
 
   final Key chipKey;
@@ -1487,6 +1493,9 @@ class _TagChip extends StatelessWidget {
   final double maxWidth;
   final VoidCallback onTap;
 
+  /// 管理模式：篇数变红色 ×（全站删除语义），点击 = 删除（外层已接确认）。
+  final bool managing;
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -1496,6 +1505,7 @@ class _TagChip extends StatelessWidget {
       key: chipKey,
       button: true,
       selected: active,
+      label: managing ? '删除标签 $label' : null,
       child: Material(
         // 底色放在 Material 上（不是外包一层 Container）：InkWell 的 hover
         // 叠在它**上面**，悬浮时标签会亮一档，且水波被圆角裁住。
@@ -1536,12 +1546,23 @@ class _TagChip extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: Tokens.spaceXs),
-                  Text(
-                    '$count',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: Bauhaus.inkMuted(b),
+                  if (managing)
+                    tabler.X(
+                      height: Tokens.iconXxs,
+                      width: Tokens.iconXxs,
+                      strokeWidth: Tokens.iconStroke,
+                      colorFilter: ui.ColorFilter.mode(
+                        theme.colorScheme.error,
+                        ui.BlendMode.srcIn,
+                      ),
+                    )
+                  else
+                    Text(
+                      '$count',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Bauhaus.inkMuted(b),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -1566,6 +1587,8 @@ class _CalendarSectionHeader extends StatefulWidget {
     required this.expanded,
     required this.onToggle,
     this.onAdd,
+    this.onManage,
+    this.managing = false,
   });
 
   /// 折叠按钮的 Semantics key（测试按它定位）。
@@ -1576,6 +1599,11 @@ class _CalendarSectionHeader extends StatefulWidget {
 
   /// 「+」新建分组（null = 这一段没有新建入口，例如「标签」段）。
   final VoidCallback? onAdd;
+
+  /// 常驻的「管理标签」钮（2026-12-02 用户定）：不跟随 hover，和分组段
+  /// hover 才露的「+」刻意不同——一个管结构、一个管元数据，入口也不该藏。
+  final VoidCallback? onManage;
+  final bool managing;
 
   @override
   State<_CalendarSectionHeader> createState() => _CalendarSectionHeaderState();
@@ -1647,9 +1675,71 @@ class _CalendarSectionHeaderState extends State<_CalendarSectionHeader> {
                 ),
               ),
             ),
+            if (widget.onManage != null)
+              _ManageTagsButton(
+                managing: widget.managing,
+                onTap: widget.onManage!,
+              ),
             if (_hover && widget.onAdd != null)
               _AddGroupButton(onTap: widget.onAdd!),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 「标签」段标题最右侧的**常驻**管理钮（2026-12-02 用户定）。
+///
+/// 铅笔 = 进入批量管理（chip 上的篇数变 ×）；进入后原位变对勾 = 完成。
+/// 图标走 [Tokens.iconSm]（18 框，应用侧主力档），与分组的 hover「+」同档，
+/// 但**不跟随 hover**——用户刚否掉了「藏在结果页里不好找」的删除入口。
+class _ManageTagsButton extends StatelessWidget {
+  const _ManageTagsButton({required this.managing, required this.onTap});
+
+  final bool managing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Brightness b = Theme.of(context).colorScheme.brightness;
+    final String label = managing ? '完成管理标签' : '管理标签';
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: Semantics(
+        key: const ValueKey<String>('calendar.manage_tags'),
+        button: true,
+        label: label,
+        child: InkWell(
+          hoverColor: Colors.transparent,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(Tokens.radiusXxs),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.spaceSm,
+              vertical: Tokens.spaceSm,
+            ),
+            child: managing
+                ? tabler.Check(
+                    height: Tokens.iconSm,
+                    width: Tokens.iconSm,
+                    strokeWidth: Tokens.iconStroke,
+                    colorFilter: ui.ColorFilter.mode(
+                      Bauhaus.ink(b),
+                      ui.BlendMode.srcIn,
+                    ),
+                  )
+                : tabler.Pencil(
+                    height: Tokens.iconSm,
+                    width: Tokens.iconSm,
+                    strokeWidth: Tokens.iconStroke,
+                    colorFilter: ui.ColorFilter.mode(
+                      Bauhaus.inkMuted(b),
+                      ui.BlendMode.srcIn,
+                    ),
+                  ),
+          ),
         ),
       ),
     );
