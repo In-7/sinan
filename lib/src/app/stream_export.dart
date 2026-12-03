@@ -60,28 +60,6 @@ Future<void> streamToNewCanvas({
   if (context.mounted) _toast(context, '已建成新画布，灵感已归档');
 }
 
-/// **合并成一篇新笔记**（多选）：按时间顺序拼起来，**不归档**（条目仍留在灵感）。
-Future<void> mergeStreamToNewNote({
-  required BuildContext context,
-  required List<String> streamIds,
-}) async {
-  if (streamIds.isEmpty) return;
-  final ProviderContainer container = ProviderScope.containerOf(
-    context,
-    listen: false,
-  );
-  final store = container.read(noteStoreProvider);
-  final Note? created = store.streamMergeToNewNote(streamIds);
-  if (created == null) {
-    if (context.mounted) _toast(context, '合并失败：没有可用的灵感');
-    return;
-  }
-  // 合并**不归档**（2026-10-18 用户定）：灵感列表不变，只多一篇笔记 + 台账一行。
-  container.invalidate(notesProvider);
-  container.invalidate(streamExportsProvider);
-  if (context.mounted) _toast(context, '已合并成新笔记（${streamIds.length} 条）');
-}
-
 void _toast(BuildContext context, String message) {
   ScaffoldMessenger.maybeOf(context)
       ?.showSnackBar(SnackBar(content: Text(message)));

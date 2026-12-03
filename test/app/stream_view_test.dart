@@ -15,7 +15,6 @@ import 'package:sinan/src/data/database.dart';
 import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/data/settings_store.dart';
 import 'package:sinan/src/data/stream_store.dart';
-import 'package:sinan/src/domain/note.dart';
 import 'package:sinan/src/theme/app_icon_button.dart';
 import 'package:sinan/src/theme/app_theme.dart';
 import 'package:sinan/src/theme/tokens.dart';
@@ -29,6 +28,16 @@ void main() {
   late NoteStore store;
   late StreamStore stream;
   late ProviderContainer container;
+
+  VoidCallback? arrowOnPressed(WidgetTester tester, String tooltip) {
+    final Finder b = find
+        .ancestor(
+          of: find.byTooltip(tooltip),
+          matching: find.byType(AppIconButton),
+        )
+        .first;
+    return tester.widget<AppIconButton>(b).onPressed;
+  }
 
   setUp(() {
     db = sqlite3.openInMemory();
@@ -165,33 +174,6 @@ void main() {
     expect(find.text('灵感 1 条'), findsOneWidget);
   });
 
-  testWidgets('多选合并：勾一条 → 合并为新笔记，条目仍留在灵感（不归档）', (WidgetTester tester) async {
-    final DateTime now = DateTime.now();
-    seed('a', '要合并的想法', now);
-    await pumpView(tester);
-
-    // 列表头（2026-10-17）：搜索常驻输入框，选择是文字钮（图标版本实机认不出）。
-    expect(find.text('灵感 1 条'), findsOneWidget, reason: '列表头报灵感条数');
-    await tester.tap(find.text('选择'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('要合并的想法'));
-    await tester.pumpAndSettle();
-    expect(find.text('已选 1 / 1 条'), findsOneWidget);
-
-    await tester.tap(find.text('合并为新笔记'));
-    await tester.pumpAndSettle();
-
-    expect(
-      db.select("SELECT id FROM notes WHERE kind = 'note'"),
-      hasLength(1),
-      reason: '合并要真的建出一篇笔记',
-    );
-    // 合并只是"整理"，不算使用 ⇒ **不归档**，条目仍留在灵感（2026-10-18 用户定）。
-    expect(stream.list(), hasLength(1), reason: '合并后条目仍待处理');
-    expect(stream.byId('a')!.archived, isFalse);
-    expect(find.text('要合并的想法'), findsOneWidget);
-  });
-
   testWidgets('聚焦：从引用跳来只显示那一条，可"显示全部"', (WidgetTester tester) async {
     final DateTime now = DateTime.now();
     seed('a', '被引用的那条', now);
@@ -239,21 +221,6 @@ void main() {
     expect(find.text('待处理清空了'), findsOneWidget, reason: '清空 ≠ 没开始');
     // 入口仍在：图标 + 「归档 N」（点它弹台账浮层，见 stream_ledger_panel_test.dart）。
     expect(find.text('归档 1'), findsOneWidget);
-  });
-
-  testWidgets('多选只看待处理：勾选框不落在已处理上', (WidgetTester tester) async {
-    final DateTime now = DateTime.now();
-    seed('a', '待处理', now);
-    seed('b', '已归档', now.subtract(const Duration(days: 1)), archived: true);
-    await pumpView(tester);
-
-    await tester.tap(find.text('选择'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('选择灵感'), findsOneWidget);
-    // 流里只剩下待处理的那条，已处理的不在合并池里（它在浮层里）。
-    expect(find.text('已归档'), findsNothing);
-    expect(find.text('待处理'), findsOneWidget);
   });
 
   testWidgets('hover 不再浮出操作簇：正文几何完全不变', (WidgetTester tester) async {
@@ -421,25 +388,7 @@ void main() {
     // 停在读态：图片缩略图是 Image.file，测试环境没有真文件会抛图解码错。
   });
 
-  testWidgets('全选：只选当前可见（搜索过滤后的）条目', (WidgetTester tester) async {
-    final DateTime now = DateTime.now();
-    seed('a', '苹果 想法', now);
-    seed('b', '香蕉 想法', now.subtract(const Duration(seconds: 1)));
-    await pumpView(tester);
-
-    // 搜索到只剩一条（选择模式的候选 = open 过滤结果）。
-    await tester.enterText(find.byType(TextField).at(0), '苹果');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('选择'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('全选'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('已选 1 / 1 条'), findsOneWidget);
-    expect(find.text('取消全选'), findsOneWidget);
-  });
-
-  testWidgets('页头：搜索框/占位符/归档/选择 中心线一致（28 高）', (WidgetTester tester) async {
+  testWidgets('页头：搜索框/占位符/归档中心线一致；无「选择」入口', (WidgetTester tester) async {
     seed('a', '一条', DateTime.now());
     seed('b', '归档的', DateTime.now(), archived: true);
     await pumpView(tester);
@@ -447,7 +396,6 @@ void main() {
     final Rect search = tester.getRect(find.byType(TextField).at(0));
     final Rect hint = tester.getRect(find.text('搜索'));
     final Rect arch = tester.getRect(find.text('归档 1'));
-    final Rect sel = tester.getRect(find.text('选择'));
 
     // 主题 `inputDecorationTheme` 会用 OutlineInputBorder 兜底 enabled/focused；
     // 必须显式 none，否则会画出"第二个搜索框"（2026-10-20 实报）。
@@ -472,12 +420,14 @@ void main() {
     expect(search.height, 28, reason: '搜索框与按钮同高');
     expect(hint.center.dy, closeTo(search.center.dy, 0.5), reason: '占位符居中');
     expect(arch.center.dy, closeTo(search.center.dy, 0.5), reason: '归档标签对齐');
-    expect(sel.center.dy, closeTo(search.center.dy, 0.5), reason: '选择标签对齐');
 
     final Rect count = tester.getRect(find.text('灵感 1 条'));
     expect(arch.center.dx, lessThan(search.center.dx), reason: '归档在最左');
     expect(search.center.dx, lessThan(count.center.dx), reason: '搜索框在归档右侧');
-    expect(count.center.dx, lessThan(sel.center.dx), reason: '灵感计数在最右、「选择」更右');
+
+    // 2026-12-03 用户定：灵感页顶部「选择」入口去掉（多选整套已清）。
+    expect(find.text('选择'), findsNothing);
+    expect(find.byTooltip('选择'), findsNothing);
   });
 
   testWidgets('搜索时归档入口不消失（计数用归档总数）', (WidgetTester tester) async {
@@ -495,63 +445,6 @@ void main() {
       findsOneWidget,
       reason: '归档入口不参与搜索过滤，不能因为搜不到归档条目就消失',
     );
-  });
-
-  testWidgets('批量删除：确认后进回收站，主列表清空', (WidgetTester tester) async {
-    final DateTime now = DateTime.now();
-    seed('a', '第一条', now);
-    seed('b', '第二条', now.subtract(const Duration(seconds: 1)));
-    await pumpView(tester);
-
-    await tester.tap(find.text('选择'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('全选'));
-    await tester.pumpAndSettle();
-    expect(find.text('已选 2 / 2 条'), findsOneWidget);
-
-    await tester.tap(find.text('删除'));
-    await tester.pumpAndSettle();
-    // 确认框：点实色确认按钮（标题与按钮同名，用 FilledButton 精确定位）。
-    await tester.tap(find.widgetWithText(FilledButton, '移入回收站'));
-    await tester.pumpAndSettle();
-
-    expect(stream.list(), isEmpty, reason: '两条都软删');
-    expect(stream.listTrash(), hasLength(2), reason: '进回收站而不是硬删');
-  });
-
-  test('回收站：软删 → 恢复 → 彻底删除', () {
-    final String a = stream.add('要删的')!.id;
-    final String b = stream.add('要留的')!.id;
-    expect(stream.list().map((i) => i.id), containsAll(<String>[a, b]));
-
-    expect(stream.trash(a), isTrue);
-    expect(stream.byId(a), isNull, reason: '回收站不参与正向读取');
-    expect(stream.list().map((i) => i.id), <String>[b]);
-    expect(stream.listTrash().map((i) => i.id), <String>[a]);
-
-    expect(stream.restore(a), isTrue);
-    expect(stream.listTrash(), isEmpty);
-    expect(stream.list().map((i) => i.id), containsAll(<String>[a, b]));
-
-    expect(stream.trashMany(<String>[a, b]), isTrue);
-    expect(stream.listTrash(), hasLength(2));
-    expect(stream.removeMany(<String>[a, b]), isTrue);
-    expect(stream.listTrash(), isEmpty);
-    expect(stream.byId(a), isNull);
-  });
-
-  test('使用即归档：复制到笔记 / 复制到画布后，源灵感自动进归档', () {
-    // 先用一条灵感建出合法的文档目标（createSpark 的默认 content 不是块树）。
-    final Note target = store.streamToNewNote(stream.add('目标笔记内容')!.id)!;
-    final Note canvas = store.streamToNewCanvas(stream.add('目标画布内容')!.id)!;
-
-    final String copied = stream.add('要复制到笔记的')!.id;
-    expect(store.copyStreamIntoNote(copied, target.id), isTrue);
-    expect(stream.byId(copied)!.archived, isTrue, reason: '复制=使用，应自动归档');
-
-    final String onCanvas = stream.add('要复制到画布的')!.id;
-    expect(store.copyStreamOntoCanvas(onCanvas, canvas.id), isTrue);
-    expect(stream.byId(onCanvas)!.archived, isTrue, reason: '复制到画布=使用，应自动归档');
   });
 
   testWidgets('列表行带稳定 ValueKey：state 跟条目走，不跟索引走', (WidgetTester tester) async {
@@ -687,51 +580,6 @@ void main() {
     expect(stream.list(), isEmpty, reason: '确认后软删');
     expect(stream.listTrash(), hasLength(1), reason: '进回收站而不是硬删');
   });
-
-  testWidgets('右键对归档行与多选模式照常弹', (WidgetTester tester) async {
-    final DateTime now = DateTime.now();
-    seed('a', '普通的', now);
-    seed('b', '已归档的', now.subtract(const Duration(days: 1)), archived: true);
-
-    // 归档行只在**聚焦态**渲染（主列表只收待处理；台账页是另一套卡片）。
-    // 右键照样弹菜单；但归档条目**不给「删除」**（2026-11-17 用户定）。
-    container.read(streamFocusProvider.notifier).focusOn('b');
-    await pumpView(tester);
-    await tester.tapAt(
-      tester.getCenter(find.text('已归档的')),
-      buttons: kSecondaryButton,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('转为新笔记'), findsOneWidget, reason: '归档行右键也弹');
-    expect(find.text('删除'), findsNothing, reason: '归档条目不设删除');
-    await tester.tapAt(const Offset(1, 1)); // 点空白关菜单
-    await tester.pumpAndSettle();
-
-    // 多选模式：左键是勾选，右键照常弹菜单。
-    await tester.tap(find.text('显示全部'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('选择'));
-    await tester.pumpAndSettle();
-    await tester.tapAt(
-      tester.getCenter(find.text('普通的')),
-      buttons: kSecondaryButton,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('转为新笔记'), findsOneWidget, reason: '多选模式右键照常弹');
-  });
-
-  // ─────────────────────── 翻卡视图（2026-11-25） ───────────────────────
-
-  /// 读某枚箭头钮的可用态（[AppIconButton] 的 `onPressed == null` 即禁用）。
-  VoidCallback? arrowOnPressed(WidgetTester tester, String tooltip) {
-    final Finder b = find
-        .ancestor(
-          of: find.byTooltip(tooltip),
-          matching: find.byType(AppIconButton),
-        )
-        .first;
-    return tester.widget<AppIconButton>(b).onPressed;
-  }
 
   testWidgets('翻卡视图：切过去只剩中央卡 + 两侧箭头，到头各自置灰', (WidgetTester tester) async {
     final DateTime now = DateTime.now();

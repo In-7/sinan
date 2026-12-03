@@ -79,10 +79,6 @@ class _StreamViewState extends ConsumerState<StreamView> {
   final FocusNode _searchFocus = FocusNode();
   String _query = '';
 
-  /// 多选合并：进入后点击卡 = 勾选（卡片已只读）。
-  bool _selectMode = false;
-  final Set<String> _selected = <String>{};
-
   /// **翻卡视图**的当前索引（0 = 最新；新→旧）。瞬态：不落库、不写条目状态。
   /// 切回列表 / 重新进卡组时保留（用户定"位置互认"）。
   int _deckIndex = 0;
@@ -107,7 +103,7 @@ class _StreamViewState extends ConsumerState<StreamView> {
 
   // ── 派生结果缓存（2026-11-16）────────────────────────────────────
   // build 里对全表要跑好几遍 O(n)：scoped / open / archived / 归档总数 /
-  // visibleIds / 拍平 entries ——**每敲一个搜索字符**都从头来一遍，万条以上
+  // 拍平 entries ——**每敲一个搜索字符**都从头来一遍，万条以上
   // 打字会卡（`_matches` 还对每条做 trim/toLowerCase）。
   //
   // 这里按「数据引用 + 搜索词 + 聚焦」缓存一整份派生结果，命中就整份复用；
@@ -155,8 +151,6 @@ class _StreamViewState extends ConsumerState<StreamView> {
       open: open,
       archived: archived,
       archivedTotal: archivedTotal,
-      // 选择模式全选的候选：**当前可见**的待处理条目（含搜索过滤）。
-      visibleIds: <String>[for (final StreamItem i in open) i.id],
       empty: empty,
       shown: shown,
     );
@@ -167,77 +161,10 @@ class _StreamViewState extends ConsumerState<StreamView> {
     return out;
   }
 
-  void _toggleSelectMode() {
-    setState(() {
-      _selectMode = !_selectMode;
-      if (!_selectMode) _selected.clear();
-    });
-  }
-
-  void _toggleSelected(String id) {
-    setState(() {
-      if (!_selected.remove(id)) _selected.add(id);
-    });
-  }
-
-  /// 全选 / 取消全选**当前可见**的条目（含搜索过滤）。
-  void _toggleSelectAll(List<String> visibleIds) {
-    setState(() {
-      final bool all =
-          visibleIds.isNotEmpty && visibleIds.every(_selected.contains);
-      if (all) {
-        _selected.removeAll(visibleIds);
-      } else {
-        _selected.addAll(visibleIds);
-      }
-    });
-  }
-
   void _clearSearch() {
     _search.clear();
     setState(() => _query = '');
     _searchFocus.unfocus();
-  }
-
-  Future<void> _merge() async {
-    final List<String> ids = _selected.toList(growable: false);
-    if (ids.isEmpty) return;
-    setState(() {
-      _selected.clear();
-      _selectMode = false;
-    });
-    await mergeStreamToNewNote(context: context, streamIds: ids);
-  }
-
-  /// 复制选中条目：按列表顺序（新 → 旧）换行拼接。
-  Future<void> _copySelected() async {
-    final List<StreamItem> all =
-        ref.read(streamProvider).value ?? const <StreamItem>[];
-    final String text = <String>[
-      for (final StreamItem i in all)
-        if (_selected.contains(i.id) && i.text.trim().isNotEmpty) i.text,
-    ].join('\n');
-    if (text.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text('已复制 ${_selected.length} 条')));
-  }
-
-  /// 删除选中条目：确认后移入回收站。
-  Future<void> _deleteSelected() async {
-    final List<String> ids = _selected.toList(growable: false);
-    if (ids.isEmpty) return;
-    final bool ok = await confirmTrashStream(context, ids.length);
-    if (!ok || !mounted) return;
-    await ref.read(streamProvider.notifier).trashMany(ids);
-    if (!mounted) return;
-    setState(() {
-      _selected.clear();
-      _selectMode = false;
-    });
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text('已移入回收站（${ids.length} 条）')));
   }
 
   @override
@@ -280,11 +207,10 @@ class _StreamViewState extends ConsumerState<StreamView> {
           Tokens.spaceXs,
           Tokens.streamMargin,
         );
-        // **翻卡视图**（2026-11-25）：列表 / 卡组二选一。多选态与"只看某条"
-        // 聚焦态强制回列表（那两个场景都要横向对照，不适合一屏一条）。
+        // **翻卡视图**（2026-11-25）：列表 / 卡组二选一。"只看某条"聚焦态
+        // 强制回列表（要横向对照，不适合一屏一条）。
         final bool deckMode =
             ref.watch(streamViewModeProvider) == StreamViewMode.deck &&
-            !_selectMode &&
             focusId == null &&
             flow.shown.isNotEmpty;
         if (deckMode) {
@@ -334,12 +260,10 @@ class _StreamViewState extends ConsumerState<StreamView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               // **列表头挪到输入框之上**（2026-10-18 用户定，对齐 flomo 的版式）：
-              // 条数 / 搜索 / 选择是"这一页的工具栏"，写在纸上就是页眉——先于
+              // 条数 / 搜索是"这一页的工具栏"，写在纸上就是页眉——先于
               // 书写区出现，眼睛从左上角顺着读下来。空库时整行不出现。
               if (focusId != null)
                 _pageColumn(_focusHeader(), margin)
-              else if (_selectMode)
-                _pageColumn(_selectionToolbar(flow.visibleIds), margin)
               else if (_query.isNotEmpty ||
                   flow.open.isNotEmpty ||
                   flow.archived.isNotEmpty)
@@ -352,7 +276,6 @@ class _StreamViewState extends ConsumerState<StreamView> {
               // 右侧那条分割线正落在 36，书写区若从 44 起就会比它低 4px（用户实报
               // "输入框顶边和 AI 分割线高度不同"）。取 4 ⇒ 两边下沿同一条线。
               if (focusId != null ||
-                  _selectMode ||
                   _query.isNotEmpty ||
                   flow.open.isNotEmpty ||
                   flow.archived.isNotEmpty)
@@ -488,16 +411,12 @@ class _StreamViewState extends ConsumerState<StreamView> {
           height: 28,
           child: Row(
             children: <Widget>[
-              // **归档入口** → 左端（2026-10-20 用户定：从右侧操作区移到最左，
-              // 与右侧的「灵感 N 条 / 选择」交换位置）。
+              // **归档入口** → 左端（2026-10-20 用户定：从右侧操作区移到最左）。
               if (showArchive) ...<Widget>[
                 ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 28),
                   child: TextButton.icon(
-                    onPressed: () {
-                      if (_selectMode) setState(() => _selectMode = false);
-                      showStreamLedger();
-                    },
+                    onPressed: showStreamLedger,
                     icon: const tabler.Archive(
                       height: Tokens.iconXs,
                       width: Tokens.iconXs,
@@ -640,32 +559,7 @@ class _StreamViewState extends ConsumerState<StreamView> {
                 ),
                 const SizedBox(width: Tokens.spaceSm),
               ],
-              // `minimumSize` 会被 compact 密度再压成 20 高（触达尺寸会红）⇒ 用
-              // ConstrainedBox 把**按钮本身**撑到 28，语义矩形同步变大。
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 28),
-                child: TextButton.icon(
-                  onPressed: _toggleSelectMode,
-                  // 图标 + 文字：单放图标认不出（15px 的虚线方块），单放文字又
-                  // 缺少"这是多选"的识别点 ⇒ 两者一起，图标 14 框（视觉 ≈10.5）。
-                  icon: const tabler.Checkbox(
-                    height: Tokens.iconXs,
-                    width: Tokens.iconXs,
-                    strokeWidth: Tokens.iconStroke,
-                  ),
-                  label: const Text('选择'),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: Tokens.spaceSm,
-                    ),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    foregroundColor: scheme.onSurfaceVariant,
-                    textStyle: theme.textTheme.labelMedium,
-                  ),
-                ),
-              ),
-              const SizedBox(width: Tokens.spaceXs),
+              // 多选「选择」入口 2026-12-03 撤掉（用户定：灵感页不需要多选）。
               // **视图切换**（2026-11-25）：列表 ⇄ 翻卡。图标显示的是"切过去
               // 会变成什么"，tooltip 说清目标，避免歧义。
               AppIconButton(
@@ -689,104 +583,6 @@ class _StreamViewState extends ConsumerState<StreamView> {
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  Widget _selectionToolbar(List<String> visibleIds) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final bool allSelected =
-        visibleIds.isNotEmpty && visibleIds.every(_selected.contains);
-    final TextStyle? labelStyle = theme.textTheme.labelMedium?.copyWith(
-      color: scheme.onSurfaceVariant,
-    );
-
-    final Widget count = Text(
-      _selected.isEmpty
-          ? '选择灵感'
-          : '已选 ${_selected.length} / ${visibleIds.length} 条',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: labelStyle,
-    );
-    final Widget selectAll = TextButton(
-      onPressed: visibleIds.isEmpty ? null : () => _toggleSelectAll(visibleIds),
-      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-      child: Text(allSelected ? '取消全选' : '全选'),
-    );
-    final Widget cancel = TextButton(
-      onPressed: _toggleSelectMode,
-      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-      child: const Text('取消'),
-    );
-    // 批量动作：空选时不出现，避免一排置灰按钮常年占位。
-    final Widget? actions = _selected.isEmpty
-        ? null
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              TextButton(
-                onPressed: _copySelected,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  textStyle: theme.textTheme.labelMedium,
-                ),
-                child: const Text('复制'),
-              ),
-              TextButton(
-                onPressed: _deleteSelected,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: scheme.error,
-                  textStyle: theme.textTheme.labelMedium,
-                ),
-                child: const Text('删除'),
-              ),
-              const SizedBox(width: Tokens.spaceSm),
-              FilledButton(
-                onPressed: _merge,
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  textStyle: theme.textTheme.labelMedium,
-                ),
-                child: const Text('合并为新笔记'),
-              ),
-            ],
-          );
-
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        // 宽窗：动作直接排在「全选」左边（2026-10-18 用户定：一眼可见，
-        // 不用去底部找）。窄窗（最小窗 720 时正文只有 ~430）动作换第二行。
-        if (actions == null || constraints.maxWidth >= 520) {
-          return Row(
-            children: <Widget>[
-              Expanded(child: count),
-              if (actions != null) ...<Widget>[
-                actions,
-                const SizedBox(width: Tokens.spaceSm),
-              ],
-              selectAll,
-              cancel,
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(child: count),
-                selectAll,
-                cancel,
-              ],
-            ),
-            const SizedBox(height: Tokens.spaceXs),
-            Align(alignment: Alignment.centerRight, child: actions),
-          ],
         );
       },
     );
@@ -837,9 +633,6 @@ class _StreamViewState extends ConsumerState<StreamView> {
     key: ValueKey<String>(item.id),
     item: item,
     archived: item.archived,
-    selectMode: _selectMode,
-    selected: _selected.contains(item.id),
-    onToggleSelect: () => _toggleSelected(item.id),
   );
 
   /// **翻卡视图**的中央卡（2026-11-25）：视觉与列表卡同源，但——
@@ -851,8 +644,6 @@ class _StreamViewState extends ConsumerState<StreamView> {
     key: ValueKey<String>('deck-${item.id}'),
     item: item,
     archived: item.archived,
-    selectMode: false,
-    selected: false,
     padding: const EdgeInsets.all(Tokens.spaceXl),
     textAlign: TextAlign.center,
     scrollBody: true,
@@ -870,7 +661,6 @@ typedef _FlowSlice = ({
   List<StreamItem> open,
   List<StreamItem> archived,
   int archivedTotal,
-  List<String> visibleIds,
   bool empty,
   List<StreamItem> shown,
 });
@@ -1431,9 +1221,6 @@ class _StreamCard extends ConsumerStatefulWidget {
     super.key,
     required this.item,
     required this.archived,
-    required this.selectMode,
-    required this.selected,
-    this.onToggleSelect,
     this.padding,
     this.textAlign,
     this.scrollBody = false,
@@ -1464,10 +1251,6 @@ class _StreamCard extends ConsumerStatefulWidget {
 
   final StreamItem item;
   final bool archived;
-  final bool selectMode;
-  final bool selected;
-
-  final VoidCallback? onToggleSelect;
 
   @override
   ConsumerState<_StreamCard> createState() => _StreamCardState();
@@ -1488,13 +1271,9 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
   }
 
   /// 卡片只读（2026-11-27 用户定）：单击只把焦点给本卡，不再进编辑；
-  /// 多选态仍只勾选，归档卡不聚焦。右键 / Enter 走动作菜单。
+  /// 归档卡不聚焦。右键 / Enter 走动作菜单。
   void _onViewTap() {
     if (widget.archived) return;
-    if (widget.selectMode) {
-      widget.onToggleSelect?.call();
-      return;
-    }
     if (!_rowFocus.hasFocus) _rowFocus.requestFocus();
   }
 
@@ -1563,7 +1342,6 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
   Widget _buildView(ThemeData theme, List<StreamAttachment> attachments) {
     final ColorScheme scheme = theme.colorScheme;
     final Brightness brightness = theme.brightness;
-    final bool marked = widget.selected;
     // 图/视频**分开计数**（视频 Tier 0 起）：角标是内容信号，混成一个数会
     // 把"这条有视频"这个信号抹掉。
     final int imageCount = attachments
@@ -1577,7 +1355,7 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
     // hover 的回答是"卡片迎上来"（放大 1.025，见下方 `TweenAnimationBuilder`）
     // ——呼应点击"放大看全部"，一套语言（2026-11-17 用户定，替换旧的轻推左移）。
     // 归档条目不参与任何悬浮动效（它已经"放下了"）。
-    final bool lifted = active && !widget.archived && !widget.selectMode;
+    final bool lifted = active && !widget.archived;
     // hover **不画描边**（2026-10-17 用户定：发丝边在常显底色上像"框"）。
     // 描边只留给选中——并且必须是单一颜色：`borderRadius` 与"四边异色"不能共存。
     // 底色**烤实**（alphaBlend 进 surface）：半透明底会让对比度检查把文字算在
@@ -1588,11 +1366,9 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
       scheme.surface,
     );
     // 卡片底：素色 surface（2026-11-23 用户定"恢复原色"，去掉便签多彩底）。
-    // 归档退灰（中性，已"放下"）；选中压过走 primary。
+    // 归档退灰（中性，已"放下"）。
     final Color bg;
-    if (marked) {
-      bg = scheme.primaryContainer.withValues(alpha: 0.35);
-    } else if (widget.archived) {
+    if (widget.archived) {
       bg = rowFill;
     } else {
       bg = scheme.surface;
@@ -1620,12 +1396,8 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
               return KeyEventResult.ignored;
             }
             if (widget.archived) return KeyEventResult.ignored;
-            if (widget.selectMode) {
-              widget.onToggleSelect?.call();
-            } else {
-              // 只读后 Enter 不再进编辑，改为打开动作菜单（键盘唯一入口）。
-              unawaited(_showRowMenu(_cardCenter()));
-            }
+            // 只读后 Enter 不再进编辑，改为打开动作菜单（键盘唯一入口）。
+            unawaited(_showRowMenu(_cardCenter()));
             return KeyEventResult.handled;
           },
           // **放大**：hover 放大到 1.025（2026-11-17 用户定，替换旧的"轻推
@@ -1660,13 +1432,11 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                     Tokens.spaceSm,
                   ),
               decoration: BoxDecoration(
-                color: widget.gradient && !marked && !widget.archived
-                    ? null
-                    : bg,
+                color: widget.gradient && !widget.archived ? null : bg,
                 // 主题色微渐变（只有卡组中央卡传 true）：3.5% 的 primary 混进
                 // surface，从上到下淡出。alpha 压得很低 ⇒ 对比度 / 令牌闸门都不受
                 // 影响，也不会像"色块"。
-                gradient: widget.gradient && !marked && !widget.archived
+                gradient: widget.gradient && !widget.archived
                     ? LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
@@ -1693,7 +1463,6 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                     _stripeAround(
                       child: Semantics(
                         button: !widget.archived,
-                        selected: widget.selectMode ? marked : null,
                         label: widget.item.text,
                         child: widget.archived
                             ? Column(
@@ -1787,26 +1556,7 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                                         ),
                                       ),
                                     ),
-                                  // 多选勾选框：覆盖在左上角（多选模式才出现）——
-                                  // 脚注撤掉后勾选指示挪这儿，合并入口仍靠它。
-                                  if (widget.selectMode)
-                                    Positioned(
-                                      top: 0,
-                                      left: 0,
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: bg,
-                                          borderRadius: BorderRadius.circular(
-                                            Tokens.radiusXxs,
-                                          ),
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(2),
-                                          child: _SelectBox(selected: marked),
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                ],
                               ),
                       ),
                     ),
@@ -1933,37 +1683,4 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
 
   /// 卡脚注的日期时间：`11-14 17:52`（2026-11-17 去日期组标后，日期落卡内）。
   String _dateClock(DateTime t) => '${t.month}-${t.day} ${_clock(t)}';
-}
-
-/// 选择态勾选框：16×16、2px 硬边、圆角 4（包豪斯几何，不用 Material Checkbox
-/// 那套 18px 的圆头内填充，与本页的"纸面"气质更贴）。
-class _SelectBox extends StatelessWidget {
-  const _SelectBox({required this.selected});
-
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: 16,
-      height: 16,
-      margin: const EdgeInsets.only(top: 3),
-      decoration: BoxDecoration(
-        color: selected ? scheme.primary : Colors.transparent,
-        borderRadius: BorderRadius.circular(Tokens.radiusXxs),
-        border: Border.all(
-          color: selected ? scheme.primary : scheme.outline,
-          width: 2,
-        ),
-      ),
-      child: selected
-          ? tabler.Check(
-              height: Tokens.iconXxs,
-              width: Tokens.iconXxs,
-              color: scheme.onPrimary,
-            )
-          : null,
-    );
-  }
 }
