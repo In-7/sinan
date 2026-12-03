@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
+import 'package:sinan/src/canvas/kernel/canvas_insert_defaults.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 
 // 构造指针事件用 `position`：无变换时 `localPosition` 就等于它，而控制器读的是
@@ -68,17 +69,17 @@ void main() {
     controller.dispose();
   });
 
-  test('点一下（没拖动）：落一个默认大小，且屏幕观感恒定', () {
+  test('点一下（没拖动）：落一个固定世界尺寸，与缩放无关', () {
     final CanvasController controller = setUpController();
-    controller.zoomBy(2); // 2× ⇒ 世界尺寸应为默认值的一半
+    controller.zoomBy(2); // 2× ⇒ 屏幕上看着是 320×240，但世界尺寸恒 160×120
 
     controller.setShapeTool(CanvasShapeKind.rectangle);
     controller.onPointerDown(_down(const Offset(300, 200)));
     controller.onPointerUp(_up(const Offset(301, 200))); // 1px 抖动仍算"点"
 
     final ShapeItem shape = controller.document.items.single as ShapeItem;
-    expect(shape.rect.width, closeTo(80, 0.01));
-    expect(shape.rect.height, closeTo(60, 0.01));
+    expect(shape.rect.width, closeTo(CanvasInsertDefaults.shapeClick.width, 0.01));
+    expect(shape.rect.height, closeTo(CanvasInsertDefaults.shapeClick.height, 0.01));
     // 落点就是点下去的地方（不是视口中心）。
     final Offset onScreen = controller.camera.worldToScreen(shape.rect.center);
     expect(onScreen.dx, closeTo(300, 0.01));

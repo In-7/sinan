@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sinan/src/canvas/ai/ai_action.dart';
 import 'package:sinan/src/canvas/ai/ai_apply.dart';
-import 'package:sinan/src/canvas/ai/ai_sanitize.dart';
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
+import 'package:sinan/src/canvas/kernel/canvas_insert_defaults.dart';
 import 'package:sinan/src/canvas/kernel/canvas_edge.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/canvas/kernel/canvas_mindmap.dart';
@@ -32,7 +32,7 @@ void main() {
     color: kThemeInk,
   );
 
-  test('reference_block 落成引用卡片：带 blockId、带块文本、尺寸按视口比例', () {
+  test('reference_block 落成引用卡片：带 blockId、带块文本、尺寸固定世界值', () {
     final CanvasDocument doc = CanvasDocument();
 
     final AiApplyResult r = applyAiActions(
@@ -49,8 +49,8 @@ void main() {
     expect(card.blockId, 'blk-1');
     expect(card.text, '番茄工作法', reason: '卡片文本是块内容的快照');
     expect(card.rect.center, const Offset(500, 400));
-    expect(card.rect.width, closeTo(1000 * AiDefaults.cardWidth, 1e-9));
-    expect(card.rect.height, closeTo(800 * AiDefaults.cardHeight, 1e-9));
+    expect(card.rect.width, CanvasInsertDefaults.card.width);
+    expect(card.rect.height, CanvasInsertDefaults.card.height);
   });
 
   test('块在净化之后消失（应用期竞态）⇒ 跳过 + note，不抛', () {
@@ -71,7 +71,7 @@ void main() {
     expect(doc.canUndo, isFalse, reason: '什么都没做 ⇒ 不该留一条空命令');
   });
 
-  test('add_shape 用**哨兵色**（跟随主题墨色），矩形按归一化换算', () {
+  test('add_shape 用**哨兵色**（跟随主题墨色），位置按归一化、尺寸固定', () {
     final CanvasDocument doc = CanvasDocument();
 
     applyAiActions(
@@ -88,7 +88,11 @@ void main() {
 
     final ShapeItem s = doc.items.single as ShapeItem;
     expect(s.kind, CanvasShapeKind.ellipse);
-    expect(s.rect, const Rect.fromLTRB(100, 160, 400, 400));
+    // 归一化 rect 只定中心 ((0.1+0.4)/2, (0.2+0.5)/2) → (250, 280)；
+    // 宽高取固定世界常量，与视口 1000×800 无关。
+    expect(s.rect.center, const Offset(250, 280));
+    expect(s.rect.width, CanvasInsertDefaults.shapeClick.width);
+    expect(s.rect.height, CanvasInsertDefaults.shapeClick.height);
     expect(
       s.color,
       kThemeInk,

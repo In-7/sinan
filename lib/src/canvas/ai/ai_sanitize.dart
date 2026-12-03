@@ -1,22 +1,28 @@
 import 'ai_action.dart';
 import 'ai_inventory.dart';
 
-/// 动作的默认尺寸与上限（**视口比例**，不是世界单位）。
+/// 动作的默认尺寸与退化判据。
 ///
-/// ## 为什么用视口比例而不是世界单位
-/// 归一化坐标已经是以视口为基准的；默认尺寸若用世界单位，在极端缩放级别下就会
-/// 出现"缩到 5% 时 AI 插进来的卡片只有一个像素"。用比例则任何缩放下看起来都一样大，
-/// 与插入面板"按屏幕尺寸给"（`_screenToWorld`）同一个思路。
+/// ## 2026-12-03 改：尺寸从「视口比例」改为固定世界单位
+/// 原实现让 AI 建的对象随视口大小/缩放变尺寸，与工具栏插入（当时按屏幕尺寸）
+/// 口径不同；现在全画布统一为固定世界尺寸 [CanvasInsertDefaults]，AI 建的卡
+/// 与手动插的卡能对齐、能复用模板。归一化坐标仍用于**位置**（摆哪），
+/// 不再用于尺寸（多大）。低缩放下 AI 对象也会变小——这是固定世界尺寸的预期
+/// 行为，不做隐式补偿（用户定）。
+///
+/// 下面的比例值现在**只用于位置侧**：中心点钳制（halfWidth/halfHeight）与
+/// 退化 rect 补全（补出的 rect 只用来取中心）。真正落到 `canvas_items.rect`
+/// 的宽高来自 `kernel/canvas_insert_defaults.dart`。
 abstract final class AiDefaults {
-  /// 引用块做成的卡片。
+  /// 卡片中心点钳制用的半宽估计（归一化比例，不是落盘尺寸）。
   static const double cardWidth = 0.18;
   static const double cardHeight = 0.10;
 
-  /// 形状。
+  /// 形状退化 rect 补全用的比例（只取中心）。
   static const double shapeWidth = 0.15;
   static const double shapeHeight = 0.10;
 
-  /// 思维导图（比卡片大，它要装一棵树）。
+  /// 思维导图退化 rect 补全用的比例（只取中心）。
   static const double mindMapWidth = 0.30;
   static const double mindMapHeight = 0.22;
 

@@ -10,6 +10,7 @@ import 'canvas_ai.dart';
 import 'canvas_camera.dart';
 import 'canvas_document.dart';
 import 'canvas_edge.dart';
+import 'canvas_insert_defaults.dart';
 import 'canvas_item.dart';
 import 'canvas_media.dart';
 import 'canvas_mindmap.dart';
@@ -1259,19 +1260,18 @@ class CanvasController extends ChangeNotifier {
     _cancelShapeDraft();
     if (startWorld == null || startScreen == null) return;
 
-    // 屏幕像素：位移小于它算"点一下"。
+    // 屏幕像素：位移小于它算"点一下"（手势判定，不是对象尺寸）。
     const double clickSlop = 4;
-    // "点一下"落下的默认尺寸（**屏幕**尺寸，任何缩放级别观感一致）。
-    const Size defaultSize = Size(160, 120);
 
     final bool isClick =
         (event.localPosition - startScreen).distance < clickSlop;
     final Rect rect = isClick
         ? Rect.fromCenter(
             // 落点取**按下**的位置：抬手那 1px 抖动不该把形状挪走。
+            // 默认尺寸是世界固定值（2026-12-03 用户定），不再 ÷ scale。
             center: startWorld,
-            width: defaultSize.width / camera.scale,
-            height: defaultSize.height / camera.scale,
+            width: CanvasInsertDefaults.shapeClick.width,
+            height: CanvasInsertDefaults.shapeClick.height,
           )
         : _clampDraftSize(Rect.fromPoints(startWorld, world));
 

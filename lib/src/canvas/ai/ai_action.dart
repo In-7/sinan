@@ -123,6 +123,16 @@ class NormRect {
     viewportWorld.top + bottom * viewportWorld.height,
   );
 
+  /// 只取**中心点**（归一化 → 世界）；尺寸交给应用侧固定常量。
+  ///
+  /// 2026-12-03 用户定：新建对象的尺寸一律固定世界值，不随缩放 / 视口大小变。
+  /// 模型给的归一化矩形仍决定"摆哪"，但它的宽高不再决定对象尺寸——这样 AI
+  /// 建出来的卡与工具栏建出来的卡同口径，能对齐、能复用模板。
+  Offset centerWorld(Rect viewportWorld) => Offset(
+    viewportWorld.left + (left + right) / 2 * viewportWorld.width,
+    viewportWorld.top + (top + bottom) / 2 * viewportWorld.height,
+  );
+
   static NormRect? tryParse(Object? raw) {
     if (raw is! List || raw.length < 4) return null;
     final Object? l = raw[0];

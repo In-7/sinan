@@ -7,6 +7,7 @@ import '../theme/app_popover.dart';
 import '../theme/focus_ring.dart';
 import '../theme/tokens.dart';
 import 'kernel/canvas_controller.dart';
+import 'kernel/canvas_insert_defaults.dart';
 import 'kernel/canvas_item.dart';
 import 'kernel/canvas_mindmap.dart';
 
@@ -134,8 +135,9 @@ class _MenuItem extends StatelessWidget {
 
 /// 从**已复制进数据目录**的文件插入一张图片，返回该 item。
 ///
-/// 初始框按图片**像素宽高比**定（长边约 320 逻辑像素），所以不会把图拉变形；
-/// 为此先解码一次（同时让首帧就画出真图，不必等懒加载的下一帧）。
+/// 初始框按图片**像素宽高比**定（长边取 [CanvasInsertDefaults.imageLongEdge]
+/// 世界单位），所以不会把图拉变形；为此先解码一次（同时让首帧就画出真图，
+/// 不必等懒加载的下一帧）。世界尺寸固定，与插入时的缩放无关。
 ///
 /// 路径约定：调用方负责把文件复制进应用数据目录（见 [NoteMediaService]），
 /// 传**绝对路径**进来——落盘时由 `MediaResolver` 换算成相对引用，画布因此自包含。
@@ -144,7 +146,7 @@ Future<ImageItem> insertImageFromPath(
   String path, {
   Offset screenOffset = Offset.zero,
 }) async {
-  final Size box = _screenToWorld(controller, const Size(320, 320));
+  const Size box = Size.square(CanvasInsertDefaults.imageLongEdge);
   final Rect provisional = _centeredRectOf(controller, box, screenOffset);
   final ImageItem item = ImageItem(rect: provisional, src: path);
   await item.load(onLoaded: () {});
@@ -167,10 +169,11 @@ Future<ImageItem> insertImageFromPath(
 
 /// 在视口中心插入一张默认思维导图（"中心主题"+ 两个分支），落地即选中。
 ///
-/// 尺寸按**屏幕**给（约 420×260 屏幕像素）⇒ 任何缩放级别下插进来都"看起来一样大"；
-/// 之后用户拖角点缩放它即可——绘制按 rect **等比映射**，节点不会变形。
+/// 世界尺寸固定（[CanvasInsertDefaults.mindMap]），与插入时的缩放无关；
+/// 屏幕上看到多大 = 世界尺寸 × 当前 zoom（标杆画布通例）。之后用户拖角点
+/// 缩放它即可——绘制按 rect **等比映射**，节点不会变形。
 MindMapItem insertMindMap(CanvasController controller) {
-  final Size box = _screenToWorld(controller, const Size(420, 260));
+  const Size box = CanvasInsertDefaults.mindMap;
   final MindMapItem item = newMindMapItem(
     rect: _centeredRectOf(controller, box),
   );
@@ -180,11 +183,8 @@ MindMapItem insertMindMap(CanvasController controller) {
   return item;
 }
 
-/// 屏幕尺寸 → 世界尺寸（保证"屏幕上看起来一样大"）。
-Size _screenToWorld(CanvasController controller, Size screen) =>
-    screen / controller.camera.scale;
-
 /// 视口中心的矩形；[screenOffset] 按**屏幕**像素错开（一次插入多张时不重叠）。
+/// 注意这里是**位置**偏移（决定插在哪），保持屏幕口径；尺寸已改为世界固定值。
 Rect _centeredRectOf(
   CanvasController controller,
   Size world, [

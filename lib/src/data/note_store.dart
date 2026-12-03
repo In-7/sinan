@@ -8,6 +8,7 @@ import '../domain/block_hit.dart';
 import '../domain/embed_line.dart';
 import '../domain/note.dart';
 import '../domain/trash.dart';
+import '../canvas/kernel/canvas_insert_defaults.dart';
 import 'block_props.dart';
 import 'block_store.dart';
 import 'canvas_store.dart';
@@ -1326,10 +1327,11 @@ class NoteStore {
     return 'item-${max + 1}';
   }
 
-  /// 自动排布：落在所有元素**下方**（最底边 + 24）。卡片尺寸按画布常用档位给。
+  /// 自动排布：落在所有元素**下方**（最底边 + 24）。卡片尺寸取画布统一常量
+  /// （2026-12-03：与插入面板 / AI 建卡同口径，避免各处写死不同的数）。
   static List<double> _freeCardRect(Map<String, Object?> items) {
-    const double w = 240;
-    const double h = 120;
+    final double w = CanvasInsertDefaults.card.width;
+    final double h = CanvasInsertDefaults.card.height;
     double bottom = 0;
     for (final Object? v in items.values) {
       if (v is! Map) continue;

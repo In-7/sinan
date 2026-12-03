@@ -2,11 +2,11 @@ import 'dart:ui' show Rect;
 
 import '../kernel/canvas_document.dart';
 import '../kernel/canvas_edge.dart';
+import '../kernel/canvas_insert_defaults.dart';
 import '../kernel/canvas_item.dart';
 import '../kernel/canvas_mindmap.dart';
 import '../kernel/ink_stroke.dart' show kThemeInk;
 import 'ai_action.dart';
-import 'ai_sanitize.dart' show AiDefaults;
 
 /// 应用结果（给 UI 汇报：改了几个、加了什么、哪些被跳过）。
 class AiApplyResult {
@@ -56,8 +56,10 @@ AiApplyResult applyAiActions(
   final List<String> notes = <String>[];
   int applied = 0;
 
+  // 归一化坐标只用来决定"摆哪"（中心点）；**新建对象**的尺寸一律取固定世界
+  // 常量，与工具栏插入同口径（2026-12-03 用户定）。保留 widthOf 仅供 group
+  // 框外扩用——那是视口比例的视觉间距，不是对象尺寸。
   double widthOf(double fraction) => viewportWorld.width * fraction;
-  double heightOf(double fraction) => viewportWorld.height * fraction;
 
   doc.batch(() {
     for (final AiAction action in actions) {
@@ -69,12 +71,11 @@ AiApplyResult applyAiActions(
             continue;
           }
           final CardItem card = CardItem(
-            // 尺寸由**视口比例**给（见 [AiDefaults]）：任何缩放级别下插进来都
-            // 看起来一样大，与插入面板"按屏幕尺寸给"同口径。
+            // 固定世界尺寸（与工具栏建的卡同档）；模型给的 rect 只定位置。
             rect: Rect.fromCenter(
               center: a.at.toWorld(viewportWorld),
-              width: widthOf(AiDefaults.cardWidth),
-              height: heightOf(AiDefaults.cardHeight),
+              width: CanvasInsertDefaults.card.width,
+              height: CanvasInsertDefaults.card.height,
             ),
             blockId: a.blockId,
             text: text,
@@ -85,7 +86,11 @@ AiApplyResult applyAiActions(
 
         case final AddShapeAction a:
           final ShapeItem shape = ShapeItem(
-            rect: a.rect.toWorld(viewportWorld),
+            rect: Rect.fromCenter(
+              center: a.rect.centerWorld(viewportWorld),
+              width: CanvasInsertDefaults.shapeClick.width,
+              height: CanvasInsertDefaults.shapeClick.height,
+            ),
             kind: a.kind,
             // 哨兵色 ⇒ 跟随主题墨色（否则暗色画布上会出现"黑墨画黑纸"）。
             color: kThemeInk,
@@ -96,7 +101,11 @@ AiApplyResult applyAiActions(
 
         case final AddMindMapAction a:
           final MindMapItem map = MindMapItem(
-            rect: a.rect.toWorld(viewportWorld),
+            rect: Rect.fromCenter(
+              center: a.rect.centerWorld(viewportWorld),
+              width: CanvasInsertDefaults.mindMap.width,
+              height: CanvasInsertDefaults.mindMap.height,
+            ),
             root: MindNode(
               text: a.root,
               children: <MindNode>[
