@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show Brightness, PointerDeviceKind;
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -289,6 +289,27 @@ void main() {
     expect(find.text('还没有灵感'), findsOneWidget);
     expect(find.text('按 Ctrl+Shift+M 随时记一条，或在上面写第一句'), findsOneWidget);
     expect(find.text('记下此刻的想法…'), findsOneWidget, reason: '输入框常驻，空库也能写');
+
+    // 捕获条默认 autofocus ⇒ 列表态先是蓝框；失焦后才露静止淡线。
+    Finder barFinder() => find.ancestor(
+      of: find.text('记下此刻的想法…'),
+      matching: find.byType(AnimatedContainer),
+    );
+    Color barBorder() => ((tester.widget<AnimatedContainer>(barFinder().first)
+                .decoration! as BoxDecoration)
+            .border! as Border)
+        .top.color;
+    expect(barBorder(), AppTheme.light().colorScheme.primary,
+        reason: 'autofocus 时蓝框点睛');
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump(Tokens.durationHover);
+    await tester.pumpAndSettle();
+    expect(
+      barBorder(),
+      Bauhaus.dividerSoft(Brightness.light),
+      reason: '失焦后边框是分区暗示档，不是满档 outlineVariant',
+    );
   });
 
   testWidgets('单向：笔记绝不漏进灵感页', (WidgetTester tester) async {

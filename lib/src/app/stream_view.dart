@@ -1078,7 +1078,12 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
         color: scheme.surface,
         borderRadius: BorderRadius.circular(Tokens.radiusLg),
         border: Border.all(
-          color: focused ? scheme.primary : scheme.outlineVariant,
+          // 静止态用「分区暗示」档（墨 7%/8%）——满档 outlineVariant 在大面积
+          // 白面上像一条框（同 AI 面板顶部分割线 2026-11-24 的定案）；focus
+          // 仍转蓝，点睛位不变。
+          color: focused
+              ? scheme.primary
+              : Bauhaus.dividerSoft(theme.brightness),
         ),
       ),
       padding: const EdgeInsets.fromLTRB(

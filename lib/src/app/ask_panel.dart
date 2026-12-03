@@ -434,9 +434,10 @@ class _AskComposerState extends State<_AskComposer> {
         color: AppTheme.boardFill(theme.brightness),
         borderRadius: BorderRadius.circular(Tokens.radiusLg),
         border: Border.all(
+          // 静止态淡线（墨 7%/8%，与面板顶部分割线同档）；focus 态不变。
           color: focused
               ? scheme.onSurfaceVariant.withValues(alpha: 0.5)
-              : AppTheme.divider(scheme),
+              : Bauhaus.dividerSoft(theme.brightness),
         ),
       ),
       padding: const EdgeInsets.fromLTRB(

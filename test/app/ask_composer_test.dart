@@ -146,6 +146,13 @@ void main() {
             as BoxDecoration;
     expect(idle.borderRadius, BorderRadius.circular(Tokens.radiusLg));
     final Color idleBorder = (idle.border! as Border).top.color;
+    // 静止态用淡线（墨 7%）——用户 2026-12-03 定：不要满档 outlineVariant，
+    // 大面积白面上像一条框。focus 仍提亮中性色，不受影响。
+    expect(
+      idleBorder,
+      Bauhaus.dividerSoft(Brightness.light),
+      reason: '静止边框是分区暗示档，不是重线',
+    );
 
     // 聚焦输入框，等 150ms 描边过渡走完。
     await tester.tap(field());
