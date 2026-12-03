@@ -690,11 +690,7 @@ void main() {
       reason: '慢速两次点击也不进编辑',
     );
     expect(find.text('完成'), findsNothing);
-    expect(
-      arrowOnPressed(tester, '下一条（→）'),
-      isNotNull,
-      reason: '没有编辑态，箭头不置灰',
-    );
+    expect(arrowOnPressed(tester, '下一条（→）'), isNotNull, reason: '没有编辑态，箭头不置灰');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
@@ -925,6 +921,58 @@ void main() {
       (card.top - capture.bottom) - (windowBottom - card.bottom),
       closeTo(0, 1),
       reason: '中央卡在输入框与窗口底之间垂直居中',
+    );
+  });
+
+  testWidgets('翻卡：点击焦点环与卡片同尺寸同圆角（环在缩放层内）', (WidgetTester tester) async {
+    seed('a', '一条', DateTime.now());
+    await pumpView(tester);
+    await tester.tap(find.byTooltip('切换到翻卡视图'));
+    await tester.pumpAndSettle();
+    // 点击中央卡聚焦（焦点变化在帧末结算，需多推一帧；见 focus_ring.dart 注释）。
+    await tester.tap(find.byKey(const Key('streamDeckCard')));
+    await tester.pumpAndSettle();
+    await tester.pump();
+
+    // 环的 Container 与卡片 AnimatedContainer 必须是同一对父子关系中的兄弟：
+    // FocusRing 直接包 AnimatedContainer，且整对被 Transform.scale 包住。
+    final Finder ring = find.ancestor(
+      of: find.text('一条'),
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is Container && w.foregroundDecoration != null,
+      ),
+    );
+    expect(ring, findsWidgets, reason: '聚焦时有环');
+
+    final Container ringWidget = tester.widget<Container>(ring.first);
+    final BoxDecoration ringDecoration =
+        ringWidget.foregroundDecoration! as BoxDecoration;
+    final BorderRadiusGeometry ringRadius = ringDecoration.borderRadius!;
+
+    final AnimatedContainer card = tester.widget<AnimatedContainer>(
+      find
+          .ancestor(
+            of: find.text('一条'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    final BoxDecoration cardDecoration = card.decoration! as BoxDecoration;
+    expect(
+      ringRadius,
+      cardDecoration.borderRadius,
+      reason: '焦点环圆角必须与卡片一致，否则两角切进卡片',
+    );
+
+    // 结构断言：环必须在 Transform 的子树内（hover 放大时跟着放大）。
+    final Finder transform = find.ancestor(
+      of: ring.first,
+      matching: find.byWidgetPredicate((Widget w) => w is Transform),
+    );
+    expect(
+      transform,
+      findsWidgets,
+      reason: '焦点环必须在 Transform.scale 内层，否则卡片放大后环比卡片小一圈',
     );
   });
 }

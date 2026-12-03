@@ -1385,37 +1385,40 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
       // 右键 = 行级动作菜单，锚在光标处。归档行、多选模式都照常弹。
       onSecondaryTapDown: (details) =>
           unawaited(_showRowMenu(details.globalPosition)),
-      child: FocusRing(
+      child: Focus(
         focusNode: _rowFocus,
-        borderRadius: BorderRadius.circular(Tokens.radiusSm),
-        child: Focus(
-          focusNode: _rowFocus,
-          onKeyEvent: (FocusNode _, KeyEvent event) {
-            if (event is! KeyDownEvent ||
-                event.logicalKey != LogicalKeyboardKey.enter) {
-              return KeyEventResult.ignored;
-            }
-            if (widget.archived) return KeyEventResult.ignored;
-            // 只读后 Enter 不再进编辑，改为打开动作菜单（键盘唯一入口）。
-            unawaited(_showRowMenu(_cardCenter()));
-            return KeyEventResult.handled;
-          },
-          // **放大**：hover 放大到 1.025（2026-11-17 用户定，替换旧的"轻推
-          // 左移"）——这张卡的点击动作是"放大看全部"，hover 放大正是它的预告。
-          //
-          // 数字的账：404 宽卡 ×1.025 ⇒ 每侧溢出 ~5px，落进列距 20 / 页边距
-          // 24 的空当里——不撞邻卡、不贴视口裁剪边；高向每侧 ~1px 量级。
-          // 圆心缩放、四向均匀；文字随矩阵重绘、不糊（不是缩放已栅格化层）。
-          // 📌 2026-10-17 旧注释警告"缩放会被 ListView 切边"——那是当年行铺满
-          // 列宽、无空当时的账；卡片墙有列距 + 页边距，5px 溢出安全。
-          // 变换不改布局尺寸 ⇒ 邻卡不重排、`getSize` 读数不变；命中区跟着
-          // 缩放后的范围走，不会"看得见点不到"。
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: 0, end: lifted ? 1.0 : 0.0),
-            curve: Curves.easeOut,
-            duration: Tokens.durationHover,
-            builder: (BuildContext context, double t, Widget? child) =>
-                Transform.scale(scale: 1.0 + 0.025 * t, child: child),
+        onKeyEvent: (FocusNode _, KeyEvent event) {
+          if (event is! KeyDownEvent ||
+              event.logicalKey != LogicalKeyboardKey.enter) {
+            return KeyEventResult.ignored;
+          }
+          if (widget.archived) return KeyEventResult.ignored;
+          // 只读后 Enter 不再进编辑，改为打开动作菜单（键盘唯一入口）。
+          unawaited(_showRowMenu(_cardCenter()));
+          return KeyEventResult.handled;
+        },
+        // **放大**：hover 放大到 1.025（2026-11-17 用户定，替换旧的"轻推
+        // 左移"）——这张卡的点击动作是"放大看全部"，hover 放大正是它的预告。
+        //
+        // 数字的账：404 宽卡 ×1.025 ⇒ 每侧溢出 ~5px，落进列距 20 / 页边距
+        // 24 的空当里——不撞邻卡、不贴视口裁剪边；高向每侧 ~1px 量级。
+        // 圆心缩放、四向均匀；文字随矩阵重绘、不糊（不是缩放已栅格化层）。
+        // 📌 2026-10-17 旧注释警告"缩放会被 ListView 切边"——那是当年行铺满
+        // 列宽、无空当时的账；卡片墙有列距 + 页边距，5px 溢出安全。
+        // 变换不改布局尺寸 ⇒ 邻卡不重排、`getSize` 读数不变；命中区跟着
+        // 缩放后的范围走，不会"看得见点不到"。
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: lifted ? 1.0 : 0.0),
+          curve: Curves.easeOut,
+          duration: Tokens.durationHover,
+          builder: (BuildContext context, double t, Widget? child) =>
+              Transform.scale(scale: 1.0 + 0.025 * t, child: child),
+          // ⚠️ FocusRing 必须包在 Transform.scale **内层**：卡片 hover 会放大
+          // 1.025，环若在外层就不跟着放大 ⇒ 点击后蓝框比卡片小一圈（用户实报）；
+          // 圆角也必须与卡片一致（radiusMd），否则环的两个角会"切进"卡片。
+          child: FocusRing(
+            focusNode: _rowFocus,
+            borderRadius: BorderRadius.circular(Tokens.radiusMd),
             child: AnimatedContainer(
               curve: Curves.easeOut,
               duration: Tokens.durationHover,
@@ -1556,16 +1559,16 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                                         ),
                                       ),
                                     ),
-                ],
+                                ],
                               ),
                       ),
                     ),
                   ],
                 ),
-              ),
-            ),
-          ),
-        ),
+              ), // AnimatedContainer
+            ), // FocusRing
+          ), // TweenAnimationBuilder
+        ), // Focus
       ),
     );
   }
