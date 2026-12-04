@@ -4,11 +4,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sinan/src/canvas/kernel/canvas_camera.dart';
-import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/canvas/kernel/canvas_painters.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
 
 /// 画布**性能基准**（2026-09-19）。
 ///
@@ -32,69 +30,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const Size viewport = Size(1600, 1000);
-  const List<int> strokeCounts = <int>[1000, 4000, 10000];
 
-  test('笔迹：写字 / 平移缩放 / 逐条绘制（对照）', () {
-    final StringBuffer out = StringBuffer()
-      ..writeln('### 笔迹基准（视口 ${viewport.width.round()}×'
-          '${viewport.height.round()}，中位数 μs）')
-      ..writeln('| 笔迹数 | 落一笔后**重录** | 单帧重绘（走 Picture） | '
-          '单帧重绘（逐条画，对照） |')
-      ..writeln('|---:|---:|---:|---:|');
-
-    late int recordAt10k;
-    late int frameAt10k;
-
-    for (final int count in strokeCounts) {
-      final CanvasController controller = _controllerWith(count);
-      final CanvasCamera camera = controller.camera;
-
-      // ① 落一笔后再取 Picture ⇒ 重录全量（这是"写字"的真实增量成本）
-      //
-      // ⚠️ **不要** dispose `pictureFor` 返回的 Picture：它归控制器所有（重录时与
-      // `controller.dispose()` 会各自 release）。外部再 dispose 一次 ⇒ 引擎侧
-      // 二次释放直接断言失败。
-      final int recordUs = _measureUs(() {
-        controller.document.addStroke(_stroke(999999)); // 让 revision 变
-        controller.pictureFor(kThemeInk);
-      });
-
-      // ② 单帧重绘（走缓存 Picture）
-      final ui.Picture pic = controller.pictureFor(kThemeInk)!;
-      final int frameUs = _measureUs(() => _paintInk(camera, picture: pic));
-
-      // ③ 对照：逐条画（不走 Picture）
-      final List<InkStroke> all = controller.document.strokes;
-      final int perStrokeUs = _measureUs(() => _paintInk(camera, strokes: all));
-
-      if (count == 10000) {
-        recordAt10k = recordUs;
-        frameAt10k = frameUs;
-      }
-
-      out.writeln(
-        '| $count | ${_fmt(recordUs)} | ${_fmt(frameUs)} | ${_fmt(perStrokeUs)} |',
-      );
-      // 控制器自己会 release 它持有的 Picture。
-      controller.dispose();
-    }
-
-    debugPrint('\n$out');
-
-    // 很松的护栏：1w 笔迹下单帧重绘不该到"肉眼可见卡顿"的量级（100ms）。
-    // 真退化（比如把 Picture 缓存去掉）会立刻撞上这条。
-    expect(
-      frameAt10k,
-      lessThan(100000),
-      reason: '1w 笔迹的单帧重绘退化到 $frameAt10k μs —— L1 的 Picture 缓存失效了？',
-    );
-    // 重录（写字增量）到 1w 条时也要有上限，否则书写会明显发涩。
-    expect(
-      recordAt10k,
-      lessThan(500000),
-      reason: '1w 笔迹时落一笔要重录 $recordAt10k μs —— 写字会明显发涩',
-    );
-  });
 
   test('item：视口扫描 + 开/关 LOD 的绘制成本', () {
     final StringBuffer out = StringBuffer()
@@ -156,28 +92,6 @@ int _measureUs(void Function() body, {int runs = 7}) {
 String _fmt(int us) =>
     us >= 1000 ? '${(us / 1000).toStringAsFixed(1)}ms' : '$us μs';
 
-CanvasController _controllerWith(int strokeCount) {
-  final CanvasController controller = CanvasController();
-  controller.setViewport(const Size(1600, 1000));
-  for (int i = 0; i < strokeCount; i++) {
-    controller.document.addStroke(_stroke(i));
-  }
-  return controller;
-}
-
-/// 一条**跨满画布**的短笔迹（保证任何视口下都能被命中/绘制，测的是规模不是裁剪）。
-InkStroke _stroke(int i) {
-  final double y = (i % 200) * 5.0;
-  return InkStroke(
-    color: kThemeInk,
-    baseWidth: 4,
-    points: <InkPoint>[
-      InkPoint(Offset(0, y), 0),
-      InkPoint(Offset(400, y + 12), 0),
-      InkPoint(Offset(800, y), 0),
-    ],
-  );
-}
 
 CanvasDocument _docWithCards(int count) {
   final CanvasDocument doc = CanvasDocument();
@@ -191,21 +105,6 @@ CanvasDocument _docWithCards(int count) {
     );
   }
   return doc;
-}
-
-void _paintInk(
-  CanvasCamera camera, {
-  ui.Picture? picture,
-  List<InkStroke>? strokes,
-}) {
-  final ui.PictureRecorder recorder = ui.PictureRecorder();
-  final ui.Canvas canvas = ui.Canvas(recorder);
-  InkPainter(
-    camera: camera,
-    picture: picture,
-    strokes: strokes ?? const <InkStroke>[],
-  ).paint(canvas, const Size(1600, 1000));
-  recorder.endRecording().dispose();
 }
 
 void _paintItems(

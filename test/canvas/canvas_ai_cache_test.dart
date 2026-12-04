@@ -9,7 +9,6 @@ import 'package:sinan/src/canvas/kernel/canvas_ai.dart';
 import 'package:sinan/src/canvas/kernel/canvas_ai_cache.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
 
 /// 计数生成器：记录被真正调用的次数，用来证明"命中缓存 = 没调模型"。
 class _CountingGenerator implements AiGenerator {
@@ -322,35 +321,6 @@ void main() {
       controller.dispose();
     });
 
-    test('在选区内补一笔也算输入变化', () async {
-      final CanvasController controller = CanvasController(
-        generator: _CountingGenerator((int _) async => const GeneratedResult()),
-      );
-      final ShapeItem shape = ShapeItem(
-        rect: const Rect.fromLTWH(0, 0, 80, 60),
-        kind: CanvasShapeKind.rectangle,
-        color: const Color(0xFF112233),
-        filled: true,
-      );
-      controller.document.addItem(shape);
-      final AiImageItem layer = await controller.generateFromRegion(
-        Region(id: 'r', bbox: shape.rect),
-      );
-      expect(layer.gen.status, GenStatus.done);
-
-      controller.document
-          .addStroke(InkStroke(
-            color: const Color(0xFF000000),
-            baseWidth: 3,
-            points: const <InkPoint>[
-              InkPoint(Offset(10, 10), 0),
-              InkPoint(Offset(20, 20), 0),
-            ],
-          ));
-      expect(controller.refreshStaleness(), isTrue);
-      expect(layer.gen.status, GenStatus.stale);
-      controller.dispose();
-    });
 
     test('纯文生图（选区无内容）不记指纹 ⇒ 永不 stale', () async {
       final CanvasController controller = CanvasController(
@@ -360,15 +330,6 @@ void main() {
         Region(id: 'r', bbox: const Rect.fromLTWH(0, 0, 100, 100)),
       );
       expect(layer.gen.inputFingerprint, isNull);
-      controller.document
-          .addStroke(InkStroke(
-            color: const Color(0xFF000000),
-            baseWidth: 3,
-            points: const <InkPoint>[
-              InkPoint(Offset(10, 10), 0),
-              InkPoint(Offset(20, 20), 0),
-            ],
-          ));
       expect(controller.refreshStaleness(), isFalse);
       expect(layer.gen.status, GenStatus.done);
       controller.dispose();

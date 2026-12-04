@@ -134,7 +134,10 @@ void main() {
     final Map<String, dynamic> doc =
         saved['document'] as Map<String, dynamic>;
     expect(doc['schemaVersion'], 2);
-    expect(doc['strokes'], isA<Map<String, dynamic>>()); // id → 笔迹
+    // 2026-12-03 笔迹内核清理：新建画布不再写 strokes 键（旧存档里的由
+    // fromJson 忽略，SQLite 侧待 DB 迁移物理清除）。
+    expect(doc.containsKey('strokes'), isFalse);
+    expect(doc['items'], isA<Map<String, dynamic>>());
     expect(contentColumn(note.id), recorder.savedContents.single);
   });
 

@@ -26,6 +26,10 @@
 
 ## 2. 暗色主题下画布笔迹几乎不可见（2026-09-17）
 
+> ⚠️ 2026-12-03 笔迹内核已清理，本条的**笔迹部分**仅留作历史经验；`kThemeInk` /
+> `resolveInk` 哨兵机制仍在（已拆到 `kernel/canvas_ink.dart`），继续服务形状/卡片/AI
+> 的"跟随主题墨色"。Picture 缓存按墨色失效那条已随 InkPainter 一起删除。
+
 **症状**：暗色主题下"看不见自己画了什么"（画布纸面 `#161616`，而笔迹 `#1F1F1F`，对比度约 1.1:1）。
 
 **根因**：画布底色**跟随主题**，而笔色是内核里**写死**的 `#1F1F1F`。
@@ -37,7 +41,7 @@
 
 **连带的坑**：导出 / AI 栅格化是**白底**，若复用界面缓存的浅墨 → "白底白墨 = 一张空图"。离屏路径固定用 `kThemeInk` 自录一张、用完 `dispose()`。
 
-**回归测试**：`test/canvas/canvas_ink_test.dart`（像素级：默认导出中心像素必须是墨色）、`test/canvas/canvas_picture_cache_test.dart`（换墨色必须重录）。
+**回归测试**：原 `test/canvas/canvas_ink_test.dart` / `canvas_picture_cache_test.dart` 随 2026-12-03 笔迹清理删除；当前哨兵色由 `canvas_ink.dart` 的常量契约保证（形状/AI 默认色断言在 `ai_apply_test.dart` 等）。
 
 ## 3. 画布载入失败会静默覆盖原文（2026-09-17）
 

@@ -65,7 +65,6 @@ class _SelectHandler extends CanvasToolHandler {
       c._selectedItems.clear();
       c._marqueeStart = world;
       c._marquee = Rect.fromPoints(world, world);
-      c._selection.clear();
     }
   }
 }

@@ -39,7 +39,7 @@ allowed-tools: Read,Write,Bash
 
 三条硬边界（越界即红，跑 `flutter test test/architecture/` 就能查）：
 
-1. **`lib/src/canvas/kernel/**` 不依赖任何外层**——只许可 `dart:*`、`package:flutter/{widgets,gestures,services}`、`package:perfect_freehand`、以及**同目录**文件（内核是纯模型与算法，所以可单测、可复用）；
+1. **`lib/src/canvas/kernel/**` 不依赖任何外层**——只许可 `dart:*`、`package:flutter/{widgets,gestures,services}`、以及**同目录**文件（内核是纯模型与算法，所以可单测、可复用；`perfect_freehand` 随 2026-12-03 笔迹清理一并移除）；
 2. **只有 `lib/src/data/` 能 import `package:sqlite3`**；
 3. **引用 `data/` 只许 `lib/main.dart` 与 `lib/src/app/providers.dart`**（装配根 + 唯一 DI 点）。另有 **2 处在账上的债**（`canvas_note_view.dart`、`domain/settings.dart`）——清完必须**同步删掉测试里的 `_debt` 白名单**，否则红。
 

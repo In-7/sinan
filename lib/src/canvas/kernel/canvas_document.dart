@@ -8,36 +8,23 @@ import 'canvas_media.dart';
 import 'canvas_migration.dart';
 import 'canvas_mindmap.dart';
 import 'canvas_palette.dart';
-import 'ink_stroke.dart';
 
-/// 画布文档：笔迹集合 + 视口裁剪 + 撤销/重做。
+/// 画布文档：item 集合 + 视口裁剪 + 撤销/重做。
 ///
-/// ## v2 重构：id-keyed store
-/// 原实现用两个 `List` 存笔迹/图片，靠**列表顺序**表达 z 序，且撤销命令按
-/// 实例引用记录变更——没有稳定寻址，无法「重新生成一个节点」「跨进程同步」。
-/// 现改为：
-///   - `_strokes` / `_items`：以 `id` 为键的 **Map**（稳定引用，O(1) 查找）；
-///   - `_strokeOrder` / `_itemOrder`：显式 z 序（底→顶），绘制与命中按此遍历；
-///   - 撤销命令全部**按 id 寻址**（增 / 删 / 改一致口径，命令里不再持实例），
-///     天然可序列化、可重放，为日后 CRDT 同步 / AI 节点重生铺路；被移除的原件
-///     由文档暂存（`_detached*`），撤销命令只记 `(index, id)`。
+/// ## 存储模型：id-keyed store
+/// 以 `id` 为键的 **Map**（稳定引用，O(1) 查找）+ 显式 z 序列表（底→顶），
+/// 撤销命令全部**按 id 寻址**（增 / 删 / 改一致口径），天然可序列化、可重放，
+/// 为日后 CRDT 同步 / AI 节点重生铺路；被移除的原件由文档暂存（`_detached*`），
+/// 撤销命令只记 `(index, id)`。
 ///
-/// 行为完全等价于重构前（items 恒在 strokes 下方，命中优先 items，撤销/重做
-/// 还原 z 序）。[toJson] 输出 [kCanvasSchemaVersion]（当前 2）；[fromJson] **先经
-/// [CanvasMigrations] 把任意旧存档升到当前版本**——历史格式的兼容收敛在迁移链里，
-/// 解析器只认当前版本。
+/// 2026-12-03 笔迹内核清理：原来的 `_strokes` / `_strokeOrder` / `[strokesIn]`
+/// 等一整套笔迹逻辑已删除（UI 工具 2026-11-22 移除）。旧存档 JSON 里的
+/// `strokes` / `strokeOrder` 键在 [fromJson] 里被忽略——数据仍在 SQLite 的
+/// `ink_shards` 表里，由后续 DB 迁移物理清除。
 ///
-/// ## 为什么先只做笔迹
-/// 笔迹是画布里**唯一量大**（一页几千条）且决定性能下限的内容——先把它的
-/// 裁剪、命中、撤销跑通，再往上加卡片/图片/形状（它们都是"少量大对象"，
-/// 走同一套 [strokesIn] 之外的 item 列表即可，架构不变）。
-///
-/// ## 空间索引的现状
-/// 目前是**线性扫描 + 包围盒粗筛**（[strokesIn]）：几千条笔迹下每次裁剪
-/// 是几千次 `Rect.overlaps`，量级上仍远小于绘制成本（实测前先用这个）。
-/// 真到万级再换均匀网格/瓦片——见 `docs/canvas_architecture.md` 的性能预算。
+/// [toJson] 输出 [kCanvasSchemaVersion]（当前 2）；[fromJson] 先经
+/// [CanvasMigrations] 把任意旧存档升到当前版本，解析器只认当前版本。
 class CanvasDocument {
-  final Map<String, InkStroke> _strokes = <String, InkStroke>{};
   final Map<String, CanvasItem> _items = <String, CanvasItem>{};
 
   /// 自由连线（v9）。**端点存 id 不存坐标**（binding）：端点位置在绘制时才由
@@ -46,7 +33,6 @@ class CanvasDocument {
 
   /// z 序（底→顶）。绘制/命中/序列化均按此遍历；与 Map 配合保证稳定寻址下
   /// 仍能精确还原 z 序（撤销插入回原位）。
-  final List<String> _strokeOrder = <String>[];
   final List<String> _itemOrder = <String>[];
 
   /// 连线的**序列化顺序**（与 Map 配合，撤销插入能回原位）。连线没有 z 序语义，
@@ -67,29 +53,21 @@ class CanvasDocument {
   /// "把删掉的记录放回来"有两条路：① 命令里存**副本数据**（JSON），还原时重建
   /// 对象；② 文档**暂存原件**，命令只存 `(index, id)`。这里选 ②，因为重建有
   /// 真实代价与副作用：
-  /// - [InkStroke] 重建要重算 perfect_freehand 轮廓（`outline`）——一次撤销/重做
-  ///   一条笔迹就要付一次，而这恰好在最热的路径上；
   /// - [ImageItem] 已解码的 `ui.Image` 不在 JSON 里 ⇒ 重建后图会消失、还得重解码，
   ///   旧句柄也无人释放；
   /// - 选区与其他命令持有的实例引用会因"换了新对象"而失效。
   ///
   /// 代价是与命令生命周期绑定的回收：只有**两个栈都不再需要**的记录才可丢，
   /// 见 [_gcRetained]。
-  final Map<String, InkStroke> _detachedStrokes = <String, InkStroke>{};
   final Map<String, CanvasItem> _detachedItems = <String, CanvasItem>{};
   final Map<String, CanvasEdge> _detachedEdges = <String, CanvasEdge>{};
 
   /// 内容版本号：任何增删改（含撤销/重做）都 +1。
   ///
-  /// 存在意义是**缓存失效**：笔迹合成的 `ui.Picture` 只在版本号变化时重录
+  /// 存在意义是**缓存失效**：合成 `ui.Picture` 只在版本号变化时重录
   /// （见 `CanvasController.committedPicture`）。用版本号而不是"比较列表
   /// 内容"，才能把撤销/重做这类"内容变了但条数可能没变"的情况也覆盖。
   int revision = 0;
-
-  /// 笔迹集合（按 z 序）；仅供渲染/序列化读取，写入走 [addStroke]/[removeStrokes]。
-  List<InkStroke> get strokes => <InkStroke>[
-    for (final String id in _strokeOrder) _strokes[id]!,
-  ];
 
   /// item 集合（按 z 序，**列表顺序即 z 序**，后加的在上）。绘制在笔迹**下方**
   /// （OneNote 口径：墨迹批注在图片上），但**命中优先于笔迹**——框选工具
@@ -113,16 +91,11 @@ class CanvasDocument {
 
   /// 暂存区里的记录条数（诊断/测试用）：>0 表示有"移出在场、还等着被还原"的
   /// 记录。正常情况下它应当与撤销/重做栈里命令的引用保持一致，不会无界增长。
-  int get detachedCount => _detachedStrokes.length + _detachedItems.length;
+  int get detachedCount => _detachedItems.length;
 
-  /// 所有内容（笔迹 + item）的包围盒（世界坐标）。空文档返回 null。
+  /// 所有 item 的包围盒（世界坐标）。空文档返回 null。
   Rect? get bounds {
     Rect? result;
-    for (final String id in _strokeOrder) {
-      final Rect? box = _strokes[id]!.bounds;
-      if (box == null) continue;
-      result = result == null ? box : result.expandToInclude(box);
-    }
     for (final String id in _itemOrder) {
       final CanvasItem item = _items[id]!;
       result = result == null
@@ -131,12 +104,6 @@ class CanvasDocument {
     }
     return result;
   }
-
-  /// 与 [worldViewport] 相交的笔迹（绘制与命中测试的输入）。
-  List<InkStroke> strokesIn(Rect worldViewport) => <InkStroke>[
-    for (final String id in _strokeOrder)
-      if (_strokes[id]!.bounds?.overlaps(worldViewport) ?? false) _strokes[id]!,
-  ];
 
   /// 按 id 稳定查表（生成器做 img2img 时按 [GenRecipe.inputs] 找引用节点）。
   CanvasItem? itemById(String id) => _items[id];
@@ -464,43 +431,6 @@ class CanvasDocument {
     revision++;
   }
 
-  void addStroke(InkStroke stroke) {
-    _strokes[stroke.id] = stroke;
-    _strokeOrder.add(stroke.id);
-    _push(_AddStroke(stroke.id));
-    revision++;
-  }
-
-  /// 橡皮（OneNote「笔画橡皮」口径：命中即整条删除）。返回被删掉的笔迹。
-  List<InkStroke> eraseAt(Offset world, double radius) =>
-      removeStrokes(<InkStroke>[
-        for (final String id in _strokeOrder)
-          if (_strokes[id]!.hitTest(world, radius)) _strokes[id]!,
-      ]);
-
-  /// 删除指定笔迹（框选后删除 / 橡皮共用）。返回实际删掉的。
-  List<InkStroke> removeStrokes(Iterable<InkStroke> victims) {
-    final List<_IndexedStroke> hit = <_IndexedStroke>[];
-    for (int i = 0; i < _strokeOrder.length; i++) {
-      final String id = _strokeOrder[i];
-      final InkStroke? stroke = _strokes[id];
-      if (stroke != null && victims.contains(stroke)) {
-        hit.add(_IndexedStroke(i, id));
-      }
-    }
-    if (hit.isEmpty) return const <InkStroke>[];
-
-    final List<InkStroke> removed = <InkStroke>[];
-    for (final _IndexedStroke e in hit.reversed) {
-      _strokeOrder.removeAt(e.index);
-      final InkStroke? stroke = _detachStroke(e.id);
-      if (stroke != null) removed.add(stroke);
-    }
-    _push(_RemoveStrokes(hit));
-    revision++;
-    return removed.reversed.toList(growable: false);
-  }
-
   void undo() {
     if (_undoStack.isEmpty) return;
     final CanvasCommand command = _undoStack.removeLast();
@@ -571,7 +501,7 @@ class CanvasDocument {
     // ⚠️ 必须先入栈再回收：新命令也是它那条记录的归属者，否则刚被它移出、
     // 正等还原的原件会被当成垃圾丢掉。
     _undoStack.add(command);
-    if (_detachedStrokes.isNotEmpty || _detachedItems.isNotEmpty) {
+    if (_detachedItems.isNotEmpty) {
       _gcRetained();
     }
   }
@@ -588,29 +518,12 @@ class CanvasDocument {
     for (final CanvasCommand command in _redoStack) {
       live.addAll(command.retainedIds);
     }
-    _detachedStrokes.removeWhere(
-      (String id, InkStroke value) => !live.contains(id),
-    );
     _detachedItems.removeWhere(
       (String id, CanvasItem value) => !live.contains(id),
     );
     _detachedEdges.removeWhere(
       (String id, CanvasEdge value) => !live.contains(id),
     );
-  }
-
-  /// 记录移出"在场"（进暂存区，等还原）。返回被移出的原件。
-  InkStroke? _detachStroke(String id) {
-    final InkStroke? stroke = _strokes.remove(id);
-    if (stroke != null) _detachedStrokes[id] = stroke;
-    return stroke;
-  }
-
-  /// 记录放回"在场"（从暂存区取回**同一个**对象）。
-  InkStroke? _reattachStroke(String id) {
-    final InkStroke? stroke = _detachedStrokes.remove(id);
-    if (stroke != null) _strokes[id] = stroke;
-    return stroke;
   }
 
   CanvasItem? _detachItem(String id) {
@@ -648,9 +561,6 @@ class CanvasDocument {
   /// 测试无需改动。
   Map<String, dynamic> toJson({MediaResolver? media}) => <String, dynamic>{
     'schemaVersion': kCanvasSchemaVersion,
-    'strokes': <String, dynamic>{
-      for (final String id in _strokeOrder) id: _strokes[id]!.toJson(),
-    },
     'items': <String, dynamic>{
       for (final String id in _itemOrder) id: _items[id]!.toJson(media: media),
     },
@@ -661,7 +571,6 @@ class CanvasDocument {
       'edges': <String, dynamic>{
         for (final String id in _edgeOrder) id: _edges[id]!.toJson(),
       },
-    'strokeOrder': List<String>.from(_strokeOrder),
     'itemOrder': List<String>.from(_itemOrder),
     if (media != null) 'media': _mediaManifest(media),
   };
@@ -698,14 +607,6 @@ class CanvasDocument {
     final Map<String, dynamic> doc = CanvasMigrations.migrate(j);
 
     final CanvasDocument out = CanvasDocument();
-    final Object? strokesRaw = doc['strokes'];
-    if (strokesRaw is Map) {
-      (strokesRaw as Map<Object?, Object?>).forEach((Object? k, Object? v) {
-        if (v is! Map<String, dynamic>) return;
-        final InkStroke st = InkStroke.fromJson(v);
-        out._strokes[st.id] = st;
-      });
-    }
     final Object? itemsRaw = doc['items'];
     if (itemsRaw is Map) {
       (itemsRaw as Map<Object?, Object?>).forEach((Object? k, Object? v) {
@@ -715,10 +616,6 @@ class CanvasDocument {
       });
     }
     // z 序：显式数组（迁移已保证存在）。非 String 的脏元素跳过。
-    for (final Object? id
-        in (doc['strokeOrder'] as List?) ?? const <Object?>[]) {
-      if (id is String) out._strokeOrder.add(id);
-    }
     for (final Object? id in (doc['itemOrder'] as List?) ?? const <Object?>[]) {
       if (id is String) out._itemOrder.add(id);
     }
@@ -798,62 +695,6 @@ class _BatchCommands extends CanvasCommand {
       c.redo(document);
     }
   }
-}
-
-class _AddStroke extends CanvasCommand {
-  const _AddStroke(this.id);
-
-  final String id;
-
-  @override
-  Iterable<String> get retainedIds => <String>[id];
-
-  @override
-  void undo(CanvasDocument document) {
-    document._strokeOrder.remove(id);
-    document._detachStroke(id);
-  }
-
-  @override
-  void redo(CanvasDocument document) {
-    if (document._reattachStroke(id) == null) return;
-    document._strokeOrder.add(id);
-  }
-}
-
-class _RemoveStrokes extends CanvasCommand {
-  const _RemoveStrokes(this.entries);
-
-  /// 按**索引升序**，撤销时依次插回原位。
-  final List<_IndexedStroke> entries;
-
-  @override
-  Iterable<String> get retainedIds => <String>[
-    for (final _IndexedStroke e in entries) e.id,
-  ];
-
-  @override
-  void undo(CanvasDocument document) {
-    for (final _IndexedStroke e in entries) {
-      if (document._reattachStroke(e.id) == null) continue;
-      document._strokeOrder.insert(e.index, e.id);
-    }
-  }
-
-  @override
-  void redo(CanvasDocument document) {
-    for (final _IndexedStroke e in entries.reversed) {
-      document._strokeOrder.removeAt(e.index);
-      document._detachStroke(e.id);
-    }
-  }
-}
-
-class _IndexedStroke {
-  const _IndexedStroke(this.index, this.id);
-
-  final int index;
-  final String id;
 }
 
 class _AddItem extends CanvasCommand {

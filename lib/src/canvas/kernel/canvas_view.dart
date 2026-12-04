@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -56,13 +55,13 @@ class CanvasView extends StatefulWidget {
 
   /// 主题**墨色**：底色既然是主题给的，墨色就必须一起给——否则出现
   /// "黑墨画黑纸"（暗色纸面 `#161616` 上的 `#1F1F1F` 几乎不可识别）。
-  /// 只有 [kThemeInk] 色的笔迹按它绘制，其余笔迹用自己的存储色。
+  /// 哨兵色 [kThemeInk] 的 item 按它绘制，其余 item 用自己的存储色。
   final Color inkColor;
 
   /// 点阵网格颜色。
   final Color gridColor;
 
-  /// 交互浮层（框选 / 橡皮光标）与选中态的颜色。
+  /// 交互浮层（框选 / 选中框）与选中态的颜色。
   final Color accentColor;
 
   /// AI 层"输入已变、可重算"标记的颜色（与选中态区分，故单独一支）。
@@ -92,9 +91,6 @@ class _CanvasViewState extends State<CanvasView> {
         return ListenableBuilder(
           listenable: controller,
           builder: (BuildContext context, Widget? child) {
-            // 已完笔迹始终走一张缓存的 Picture（一次 drawPicture），
-            // 书写时只额外重绘 activeStroke —— 与笔迹条数无关，故不按数量分支。
-            final ui.Picture? picture = controller.pictureFor(widget.inkColor);
             return Stack(
               fit: StackFit.expand,
               children: <Widget>[
@@ -103,7 +99,6 @@ class _CanvasViewState extends State<CanvasView> {
                     _showContextMenu(context, details.globalPosition);
                   },
                   child: Listener(
-                    // 原始事件：压感 / 笔类型 / 接触面都要，GestureDetector 给不全。
                     onPointerDown: controller.onPointerDown,
                     onPointerMove: controller.onPointerMove,
                     onPointerUp: controller.onPointerUp,
@@ -183,16 +178,6 @@ class _CanvasViewState extends State<CanvasView> {
                                     ),
                                   );
                                 },
-                              ),
-                            ),
-                            CustomPaint(
-                              painter: InkPainter(
-                                camera: controller.camera,
-                                // 湿墨与逐条路径在 painter 内解析墨色，故这里也要给
-                                // （缓存那张 Picture 已由 pictureFor 按同一墨色烤好）。
-                                inkColor: widget.inkColor,
-                                picture: picture,
-                                stamp: controller.repaintStamp,
                               ),
                             ),
                             CustomPaint(

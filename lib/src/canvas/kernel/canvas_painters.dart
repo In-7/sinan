@@ -10,7 +10,6 @@ import 'canvas_item.dart';
 import 'canvas_palette.dart';
 import 'canvas_snap.dart';
 import 'canvas_ink.dart';
-import 'ink_stroke.dart';
 
 /// 背景点阵网格：**屏幕坐标**下按相机绘制，间距随缩放自适应。
 ///
@@ -122,7 +121,7 @@ class ItemPainter extends CustomPainter {
 
   final CanvasCamera camera;
 
-  /// 当前**主题墨色**（同 [InkPainter.inkColor]）：哨兵色的 item 按它绘制。
+  /// 当前**主题墨色**：哨兵色的 item 按它绘制。
   /// 默认值即哨兵，只对"没有主题"的离屏路径成立（导出/AI：白纸黑墨）。
   final Color inkColor;
 
@@ -364,87 +363,10 @@ class ItemPainter extends CustomPainter {
   }
 }
 
-/// 笔迹层：把世界坐标的轮廓**按相机变换**重放。
-///
-/// ⚠️ 传进来的 [strokes] 应当是**已裁剪**的（见 [CanvasDocument.strokesIn]）：
-/// 绘制成本与条数线性相关，视口外的笔迹不该进 paint。
-class InkPainter extends CustomPainter {
-  const InkPainter({
-    required this.camera,
-    this.inkColor = kThemeInk,
-    this.strokes = const <InkStroke>[],
-    this.picture,
-    this.activeStroke,
-    this.stamp = 0,
-  });
-
-  final CanvasCamera camera;
-
-  /// 当前**主题墨色**：[kThemeInk] 色的笔迹按它绘制（见 [resolveInk]）。
-  ///
-  /// 默认值即哨兵——那只在"没有主题"的场合成立（如导出：白底黑墨）；界面必须
-  /// 由宿主传真实墨色，否则暗色下又变回"黑墨画黑纸"。
-  final Color inkColor;
-
-  /// 逐条绘制的笔迹（[picture] 为 null 时使用）。
-  final List<InkStroke> strokes;
-
-  /// 已完笔迹的合成显示列表（世界坐标）。不为 null 时**一次 drawPicture**
-  /// 取代 N 次 drawPath，平移/缩放因此几乎零成本。
-  final ui.Picture? picture;
-
-  /// 正在书写的那条（每帧重算轮廓，故与已完成的分开传）。
-  final InkStroke? activeStroke;
-
-  /// 视觉状态版本号（见 `CanvasController.repaintStamp`）：**湿墨生长**是就地
-  /// 给同一个 [InkStroke] 加点，字段/身份比较都看不出来，只能靠它。
-  final int stamp;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.translate(camera.translation.dx, camera.translation.dy);
-    canvas.scale(camera.scale);
-
-    // 缓存那张 Picture 已经**按墨色烤好**了（见 `CanvasController.pictureFor`），
-    // 直接重放；只有下面逐条/湿墨两条路径需要在这里解析墨色。
-    final ui.Picture? cached = picture;
-    if (cached != null) {
-      canvas.drawPicture(cached);
-    } else {
-      for (final InkStroke stroke in strokes) {
-        canvas.drawPath(
-          stroke.outline,
-          ui.Paint()..color = resolveInk(stroke.color, inkColor),
-        );
-      }
-    }
-
-    final InkStroke? active = activeStroke;
-    if (active != null) {
-      canvas.drawPath(
-        active.outline,
-        ui.Paint()..color = resolveInk(active.color, inkColor),
-      );
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(InkPainter oldDelegate) =>
-      oldDelegate.stamp != stamp ||
-      oldDelegate.inkColor != inkColor ||
-      oldDelegate.camera.scale != camera.scale ||
-      oldDelegate.camera.translation != camera.translation ||
-      oldDelegate.picture != picture ||
-      oldDelegate.strokes != strokes ||
-      oldDelegate.activeStroke != activeStroke;
-}
-
-/// 交互浮层（屏幕坐标）：框选矩形 + 橡皮光标。
+/// 交互浮层（屏幕坐标）：框选矩形 + 选中框 + 连线预览。
 ///
 /// 与内容层分开是为了**重绘隔离**：拖拽框选时只有这一层重绘，
-/// 几千条笔迹的那一层不动（项目渲染规范：高频局部刷新不牵动整页）。
+/// 内容层不动（项目渲染规范：高频局部刷新不牵动整页）。
 class OverlayPainter extends CustomPainter {
   const OverlayPainter({
     required this.camera,
@@ -452,8 +374,6 @@ class OverlayPainter extends CustomPainter {
     this.marquee,
     this.shapeDraft,
     this.shapeDraftKind,
-    this.eraserCenter,
-    this.eraserRadius,
     this.selectedItems = const <CanvasItem>[],
     this.pendingEdge,
     this.selectedEdge,
@@ -475,11 +395,6 @@ class OverlayPainter extends CustomPainter {
 
   /// 预览要画的形状种类（椭圆工具预览的就该是椭圆，而不是一个方框）。
   final CanvasShapeKind? shapeDraftKind;
-
-  final Offset? eraserCenter;
-
-  /// 橡皮半径（世界单位）。
-  final double? eraserRadius;
 
   /// 选中的 item（世界坐标）。单选画旋转后的描边 + 四角/旋转手柄；
   /// 多选画并集包围盒 + 四角/旋转手柄（整体缩放/旋转）。
@@ -575,19 +490,6 @@ class OverlayPainter extends CustomPainter {
         );
         _drawRotateHandle(canvas, rot, topMid, color);
       }
-    }
-
-    final Offset? center = eraserCenter;
-    final double? radius = eraserRadius;
-    if (center != null && radius != null) {
-      canvas.drawCircle(
-        camera.worldToScreen(center),
-        camera.toScreen(radius),
-        ui.Paint()
-          ..color = color.withValues(alpha: 0.25)
-          ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = 1,
-      );
     }
 
     // 选中连线：在世界变换下重画一遍、加粗高亮（与正式连线同一路径，视觉连续）。
@@ -737,9 +639,7 @@ class OverlayPainter extends CustomPainter {
         oldDelegate.marquee != marquee ||
         oldDelegate.shapeDraft != shapeDraft ||
         oldDelegate.shapeDraftKind != shapeDraftKind ||
-        oldDelegate.eraserCenter != eraserCenter ||
-        oldDelegate.eraserRadius != eraserRadius ||
-        oldDelegate.camera.translation != camera.translation ||
+            oldDelegate.camera.translation != camera.translation ||
         oldDelegate.camera.scale != camera.scale ||
         oldDelegate.pendingEdge != pendingEdge ||
         oldDelegate.selectedEdge != selectedEdge) {

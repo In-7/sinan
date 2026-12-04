@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
 
 ShapeItem _rect({Rect rect = const Rect.fromLTRB(0, 0, 40, 40), bool filled = false}) =>
     ShapeItem(
@@ -162,18 +161,5 @@ void main() {
       expect(document.canUndo, isTrue); // 之前的命令还在
     });
 
-    test('bounds 覆盖笔迹与 item 的并集', () {
-      final CanvasDocument document = CanvasDocument()
-        ..addItem(_rect(rect: const Rect.fromLTRB(0, 0, 10, 10)))
-        ..addStroke(InkStroke(
-          color: const Color(0xFF000000),
-          baseWidth: 4,
-          points: <InkPoint>[
-            const InkPoint(Offset(100, 100), 0),
-            const InkPoint(Offset(120, 100), 0),
-          ],
-        ));
-      expect(document.bounds, const Rect.fromLTRB(0, 0, 122, 102));
-    });
   });
 }

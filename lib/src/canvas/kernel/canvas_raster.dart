@@ -9,8 +9,6 @@ import 'canvas_document.dart';
 import 'canvas_edge.dart';
 import 'canvas_item.dart';
 import 'canvas_painters.dart';
-import 'canvas_ink.dart';
-import 'ink_stroke.dart';
 
 /// 画布**离屏渲染**模块：不经过任何 Flutter 控件，用内核 Painter 把内容直接
 /// 画进 [ui.PictureRecorder] → 位图 → PNG 字节。
@@ -40,12 +38,10 @@ Future<void> ensureImagesLoaded(CanvasDocument document, {Rect? world}) async {
 }
 
 /// 离屏渲染内核（与实时视图共用同一批 Painter）：用 [camera] 把 [items] 与
-/// [inkPicture] 画进 [pixelSize] 的位图并编码 PNG。
+/// [edges] 画进 [pixelSize] 的位图并编码 PNG。
 ///
-/// **不**释放 [inkPicture]——所有权归调用方：导出与 img2img 都自录一张、用完
-/// 自行释放。⚠️ 它里面的颜色**已经烤定**，调用方必须按目标墨色录制
-/// （见 `CanvasController.recordPicture` 与本文件的 [rasterizeRegion]）：
-/// 界面在暗色下录的是浅墨，直接拿去铺白底就是一张空图。
+/// 2026-12-03 笔迹清理：原来的 `inkPicture` 参数与自录逻辑已删除——导出
+/// 不再需要"按目标墨色烤一张笔迹 Picture"（那是为了避免暗色浅墨铺白底）。
 ///
 /// [includeGrid] 默认 false：导出与喂模型都不该带上背景点阵（AI 会把网格当
 /// 内容）。需要时才显式传 [gridColor] + true。
@@ -54,7 +50,6 @@ Future<Uint8List> rasterizeWithCamera(
   Size pixelSize, {
   required List<CanvasItem> items,
   List<EdgeGeometry> edges = const <EdgeGeometry>[],
-  required ui.Picture inkPicture,
   Color background = const Color(0xFFFFFFFF),
   Color? gridColor,
   bool includeGrid = false,
@@ -75,7 +70,6 @@ Future<Uint8List> rasterizeWithCamera(
     items: items,
     edges: edges,
   ).paint(canvas, pixelSize);
-  InkPainter(camera: camera, picture: inkPicture).paint(canvas, pixelSize);
 
   final ui.Image image = await recorder.endRecording().toImage(pxW, pxH);
   final ByteData? bytes = await image.toByteData(
@@ -100,7 +94,6 @@ Future<Uint8List> rasterizeRegion(
   bool includeGrid = false,
   Color? gridColor,
   Color background = const Color(0xFFFFFFFF),
-  Color inkColor = kThemeInk,
 }) async {
   if (world.width <= 0 || world.height <= 0) {
     throw ArgumentError('rasterizeRegion: 空矩形 $world');
@@ -129,40 +122,16 @@ Future<Uint8List> rasterizeRegion(
 
   await ensureImagesLoaded(document, world: world);
 
-  final ui.Picture inkPicture = _recordInk(document, world, inkColor);
-  try {
-    return await rasterizeWithCamera(
-      camera,
-      pixelSize,
-      items: document.itemsIn(world),
-      // 连线与 item 同口径裁剪（端点按 world 现算）。
-      edges: document.edgesIn(world),
-      inkPicture: inkPicture,
-      background: background,
-      gridColor: gridColor,
-      includeGrid: includeGrid,
-    );
-  } finally {
-    // 这张 Picture 是本次调用自录的临时资源，用完即弃（GC 不会及时回收）。
-    inkPicture.dispose();
-  }
-}
-
-/// 录制定区域笔迹为一张 Picture（**世界坐标**；相机变换由 Painter 在 paint
-/// 内施加，与实时视图的 `pictureFor` 同一口径）。
-///
-/// [ink] 是墨色（见 [kThemeInk] 的自适应规则）：离屏路径一律用"白底黑墨"的
-/// [kThemeInk]，**与界面主题无关**。
-ui.Picture _recordInk(CanvasDocument document, Rect world, Color ink) {
-  final ui.PictureRecorder recorder = ui.PictureRecorder();
-  final ui.Canvas canvas = ui.Canvas(recorder);
-  for (final InkStroke stroke in document.strokesIn(world)) {
-    canvas.drawPath(
-      stroke.outline,
-      ui.Paint()..color = resolveInk(stroke.color, ink),
-    );
-  }
-  return recorder.endRecording();
+  return await rasterizeWithCamera(
+    camera,
+    pixelSize,
+    items: document.itemsIn(world),
+    // 连线与 item 同口径裁剪（端点按 world 现算）。
+    edges: document.edgesIn(world),
+    background: background,
+    gridColor: gridColor,
+    includeGrid: includeGrid,
+  );
 }
 
 /// 生成**输入**的结构指纹：世界矩形 [box] 覆盖到的内容是谁、在哪、什么形状。
@@ -175,8 +144,6 @@ ui.Picture _recordInk(CanvasDocument document, Rect world, Color ink) {
 /// 生成层是**输出**不是输入。若把它算进去，图层自己一移动就会把自己判成过期
 /// （它恰好铺满自己的矩形）——那样 stale 就没意义了。输入永远是"下面的内容"。
 ///
-/// 笔迹用 `id` 即可：笔迹**加入后不可变**（绘制中的可变对象不进文档），
-/// 因此 id 唯一决定其内容。
 String inputFingerprint(CanvasDocument document, Rect box) {
   final List<String> parts = <String>[];
   for (final CanvasItem item in document.itemsIn(box)) {
@@ -186,9 +153,6 @@ String inputFingerprint(CanvasDocument document, Rect box) {
       '${_n(item.rect.right)},${_n(item.rect.bottom)}:${_n(item.angle)}'
       '${item is ImageItem ? ':${item.src}' : ''}',
     );
-  }
-  for (final InkStroke stroke in document.strokesIn(box)) {
-    parts.add('s:${stroke.id}');
   }
   // 排序：指纹只关心"有哪些输入"，与遍历（z 序）无关。
   parts.sort();

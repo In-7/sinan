@@ -40,10 +40,7 @@ dependencies:
   # context.read<EditorState>()）。appflowy_editor 已依赖它，此处显式
   # 声明——应用代码直接 import 的包必须自己声明。
   provider: ^6.0.5
-  # 画布笔迹成形：tldraw 的 perfect-freehand 算法官方 Dart 移植
-  # （6.37k downloads/wk、MIT、零第三方依赖）。点列 + 压感 → 变宽轮廓多边形；
-  # 选型依据见 docs/canvas_architecture.md「依赖」一节。
-  perfect_freehand: ^2.5.2
+  # 2026-12-03 笔迹内核清理：perfect_freehand 已移除（原仅服务 InkStroke）。
   # 本地补丁版 appflowy_editor（third_party/appflowy_editor，官方 6.2.0）：
   # vendored 目的 = ① 不依赖 pub 的发版节奏/镜像陈旧（镜像最新只到
   # 0.1.12，与官方 6.2.0 天差地别）② 可就地打补丁（见 PATCHES.md）。

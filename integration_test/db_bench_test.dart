@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Color, Offset;
+import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart'
     show kDebugMode, kProfileMode, kReleaseMode;
@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_camera.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
+import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/data/chunker.dart';
 import 'package:sinan/src/data/database.dart';
 import 'package:sinan/src/data/fingerprint.dart';
@@ -265,14 +265,11 @@ String _canvasContent(int strokes, {required int jitter}) {
   for (int i = 0; i < strokes; i++) {
     final double x0 = (i % 50) * 90.0 + jitter;
     final double y0 = (i ~/ 50) * 60.0;
-    controller.document.addStroke(
-      InkStroke(
-        color: const Color(0xFF1F1F1F),
-        baseWidth: 2.5,
-        points: <InkPoint>[
-          for (int k = 0; k < 12; k++)
-            InkPoint(Offset(x0 + k * 5, y0 + (k % 4) * 3), 0.5),
-        ],
+    controller.document.addItem(
+      CardItem(
+        rect: Rect.fromLTWH(x0, y0, 60, 24),
+        blockId: 'blk-$i',
+        text: '卡片 $i',
       ),
     );
   }

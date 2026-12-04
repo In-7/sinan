@@ -5,8 +5,7 @@ import 'package:sinan/src/canvas/ai/ai_action.dart';
 import 'package:sinan/src/canvas/ai/ai_prompt.dart';
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart'
-    show InkPoint, InkStroke, kThemeInk;
+import 'package:sinan/src/canvas/kernel/canvas_ink.dart' show kThemeInk;
 
 /// 模型回复 → 动作列表的解析，以及给模型的上下文文本（A5，2026-09-19）。
 ///
@@ -136,23 +135,6 @@ void main() {
       final String text = buildCanvasContext(doc, viewportWorld: viewport);
       expect(text, contains('shape:ellipse'));
       expect(text, contains('"第一行 第二行 第三行"'));
-    });
-
-    test('笔迹只报条数（没有语义，逐条列只是噪声）', () {
-      final CanvasDocument doc = CanvasDocument()
-        ..addStroke(
-          InkStroke(
-            color: kThemeInk,
-            baseWidth: 4,
-            points: const <InkPoint>[
-              InkPoint(Offset(0, 0), 0),
-              InkPoint(Offset(10, 0), 0),
-            ],
-          ),
-        );
-
-      final String text = buildCanvasContext(doc, viewportWorld: viewport);
-      expect(text, contains('手绘笔迹：1 条'));
     });
 
     test('候选块逐个列出（模型只能从这里选 blockId）', () {

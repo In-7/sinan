@@ -19,7 +19,6 @@ void main() {
       const Set<String> allowed = <String>{
         'dart:',
         'package:flutter/',
-        'package:perfect_freehand/',
       };
 
       final List<String> violations = <String>[];

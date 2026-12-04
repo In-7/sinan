@@ -380,7 +380,6 @@ class _CanvasContextBar extends StatelessWidget {
 
   Future<void> _confirmDelete(BuildContext context) async {
     final int count = controller.selectedItems.length +
-        controller.selection.length +
         (controller.selectedEdge != null ? 1 : 0);
     if (count == 0) return;
 

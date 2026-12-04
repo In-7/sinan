@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_export.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -205,10 +204,6 @@ void main() {
         kind: CanvasShapeKind.rectangle,
         color: const Color(0xFFCC0000),
       ));
-      controller.document.addStroke(InkStroke(
-        color: const Color(0xFF000000),
-        baseWidth: 4,
-      )..add(const InkPoint(Offset(0, 0), 0.5)));
 
       final Directory dir = await Directory.systemTemp.createTemp('canvas_exp_');
       final File file = await exportCanvasToPng(

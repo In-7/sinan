@@ -9,7 +9,7 @@ import 'kernel/canvas_migration.dart';
 ///
 /// 与完整载入（[CanvasDocument] 反序列化）刻意不同：
 /// - **只要 item 层**（形状 / 图片 / 卡片 / 思维导图 / 分组框，一页几十个）；
-///   笔迹（InkStroke，一页可达几千条、卡片尺度下根本不可辨）整条跳过；
+///   2026-12-03 笔迹内核清理后存档里的 `strokes` 键一律忽略；
 /// - **不推进全局 item id 计数器**：缩略图随网格滚动反复解析，不能有
 ///   `advanceItemIdSequence` 那种进程级副作用；
 /// - **不触发图片解码**：[CanvasItem.fromJson] 对图片是纯数据构造，

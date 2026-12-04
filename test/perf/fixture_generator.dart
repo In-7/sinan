@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 // 几何/颜色取 `dart:ui`（而不是 flutter/widgets）：后者的 `Row` 与 sqlite3 的
 // `Row` 撞名，而这个文件是数据侧工具，不需要任何 widget 类型。
-import 'dart:ui' show Color, Offset, Rect;
+import 'dart:ui' show Color, Rect;
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +10,6 @@ import 'package:sinan/src/canvas/kernel/canvas_camera.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
 import 'package:sinan/src/data/database.dart';
 import 'package:sinan/src/data/note_store.dart';
 import 'package:sinan/src/domain/note.dart';
@@ -210,18 +209,15 @@ String _bigCanvasContent() {
     );
   }
 
-  // 笔迹：每条 12 个点（贴近真实手写的一段笔画），打散在卡片区域之上。
+  // 2026-12-03 笔迹清理：性能夹具改用卡片撑量（数据量口径不变）。
   for (int i = 0; i < _canvasStrokes; i++) {
     final double x0 = (i % 50) * 90.0;
     final double y0 = (i ~/ 50) * 60.0;
-    doc.addStroke(
-      InkStroke(
-        color: const Color(0xFF1F1F1F),
-        baseWidth: 2.5,
-        points: <InkPoint>[
-          for (int k = 0; k < 12; k++)
-            InkPoint(Offset(x0 + k * 5, y0 + (k % 4) * 3), 0.5),
-        ],
+    doc.addItem(
+      CardItem(
+        rect: Rect.fromLTWH(x0, y0, 60, 24),
+        blockId: 'blk-$i',
+        text: '卡片 $i',
       ),
     );
   }
@@ -257,11 +253,7 @@ void _verifyCanvas(
     greaterThanOrEqualTo(minItems),
     reason: '大画布读回来只剩 ${restored.document.items.length} 个对象',
   );
-  expect(
-    restored.document.strokes.length,
-    greaterThanOrEqualTo(minStrokes),
-    reason: '大画布读回来只剩 ${restored.document.strokes.length} 条笔迹',
-  );
+
 }
 
 /// 删除标题带 [fixturePrefix] 的笔记（级联清掉 blocks / canvas_items / 索引行）。

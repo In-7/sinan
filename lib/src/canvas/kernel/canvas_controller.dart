@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
@@ -17,8 +16,6 @@ import 'canvas_mindmap.dart';
 import 'canvas_palette.dart';
 import 'canvas_raster.dart';
 import 'canvas_snap.dart';
-import 'canvas_ink.dart';
-import 'ink_stroke.dart';
 
 /// 工具状态机：每种工具的「按下」行为抽成独立处理器（见 `canvas_tool_handler.dart`）。
 part 'canvas_tool_handler.dart';
@@ -63,14 +60,9 @@ enum CanvasTool {
 /// 画布控制器：相机 + 文档 + 工具状态 + **输入流水线**。
 ///
 /// ## 为什么用裸 [Listener] 而不是 GestureDetector
-/// 手写需要 `PointerEvent` 的 **pressure / pressureMin·Max / kind / size**
-/// （压感、笔的橡皮端、手掌接触面），这些 GestureDetector 的手势回调里
-/// 拿不全；而且"笔=画、鼠标=选择、中键/空格=平移、滚轮=平移·Ctrl+滚轮=缩放"
-/// 这套桌面语义必须自己裁决手势竞争（官方手势栈的竞技场裁决不了）。
-///
-/// ## 掌拒（palm rejection）
-/// 两条判据照 `flutter_drawing_board` 的实测值：接触面 > [_palmSize]
-/// 判为手掌；100ms 内连续落下的第二根手指也判为手掌（手已放在屏上）。
+/// 画布要自己裁决"左键=选择/绘制、中键/空格=平移、滚轮=平移·Ctrl+滚轮=缩放"
+/// 这套桌面语义（官方手势栈的竞技场裁决不了）；2026-11-22 移除手写/掌拒后
+/// 已不需要 pressure/size，但 Listener 仍是最直接的输入入口。
 class CanvasController extends ChangeNotifier {
   CanvasController({
     CanvasCamera? camera,
@@ -241,19 +233,14 @@ class CanvasController extends ChangeNotifier {
   Offset? _shapeStartWorld;
   Offset? _shapeStartScreen;
 
-  final List<InkStroke> _selection = <InkStroke>[];
-  List<InkStroke> get selection => List<InkStroke>.unmodifiable(_selection);
-
-  /// 选中的 item（与笔迹选区并存；框选同时收两者）。
+  /// 选中的 item。
   final List<CanvasItem> _selectedItems = <CanvasItem>[];
   List<CanvasItem> get selectedItems =>
       List<CanvasItem>.unmodifiable(_selectedItems);
 
   /// 是否有任何选区（页面据此显示删除按钮）。连线选中（[selectedEdge]）也算。
   bool get hasSelection =>
-      _selection.isNotEmpty ||
-      _selectedItems.isNotEmpty ||
-      _selectedEdge != null;
+      _selectedItems.isNotEmpty || _selectedEdge != null;
 
   /// 当前唯一选中的**卡片**（块可迁移 #5 用：把这张卡片发回它的文档）。
   /// 不是恰好一张卡片选中、或选中的不是卡片则返回 null。
@@ -274,7 +261,6 @@ class CanvasController extends ChangeNotifier {
     if (card == null) return null;
     document.removeItems(<CanvasItem>[card]);
     _selectedItems.clear();
-    _selection.clear();
     notifyListeners();
     return card.blockId;
   }
@@ -296,7 +282,7 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 当前选区的世界包围盒（进行中的框选 + 已选中的 item / 笔迹），无选区返回 null。
+  /// 当前选区的世界包围盒（进行中的框选 + 已选中的 item），无选区返回 null。
   /// UI 的"生成"按钮据此定位并判断是否有有效选区。
   Rect? get selectionBounds {
     Rect? result;
@@ -306,15 +292,9 @@ class CanvasController extends ChangeNotifier {
           ? item.bounds
           : result.expandToInclude(item.bounds);
     }
-    for (final InkStroke stroke in _selection) {
-      final Rect? b = stroke.bounds;
-      if (b == null) continue;
-      result = result == null ? b : result.expandToInclude(b);
-    }
     return result;
   }
 
-  /// 橡皮光标位置（世界坐标），仅橡皮工具下维护。
   // ───────────────────────── 连线（交互中 + 选中） ─────────────────────────
 
   /// 连线工具下，拖动起点卡片（[onPointerUp] 命中另一张卡片才落账）。
@@ -453,7 +433,6 @@ class CanvasController extends ChangeNotifier {
   int? _panPointer;
   Offset? _panLast;
   Offset? _marqueeStart;
-  DateTime? _lastTouchDown;
 
   // item 拖动 / 缩放的交互中状态：
   // 拖动 = 起点快照（多选一起动），缩放 = 单选 + 被拖的角。
@@ -472,61 +451,6 @@ class CanvasController extends ChangeNotifier {
   double? _gripStartPointerAngle; // 旋转起点指针角
   List<_TransformStart>? _transformStarts; // 所有选中 item 的起点
 
-  /// 掌拒：接触面阈值（逻辑像素），实测值来自
-  /// `flutter_drawing_board`（它用 `size > 15` 判手掌）。
-  static const double palmSize = 15;
-
-  /// 掌拒：连续落指的时间窗。
-  static const Duration palmWindow = Duration(milliseconds: 100);
-
-  ui.Picture? _picture;
-  int _pictureRevision = -1;
-
-  /// 录上面那张 Picture 时用的**墨色**（见 [pictureFor]）：主题明暗切换会换墨色，
-  /// 颜色是**烤进显示列表**的，不比对它就会继续画旧墨色。
-  Color? _pictureInk;
-
-  /// 已完笔迹的合成显示列表（世界坐标）；**内容与墨色都没变就复用**
-  /// （平移/缩放与**书写中**都不重录，这正是缓存的意义）。
-  ///
-  /// L1 性能件（见 `docs/canvas_architecture.md`）：把**全部**已完笔迹按世界坐标
-  /// 录成一张 `ui.Picture`，书写时只额外重绘 `activeStroke` + 这张 Picture
-  /// （代替每帧重绘可见笔迹）；平移/缩放也只需 `drawPicture` 一次。
-  /// Picture 是**显示列表**而非位图 ⇒ 换缩放下重放仍是矢量清晰度。
-  /// 空文档返回一张空 Picture（`drawPicture` 等于无操作），调用方无需特判。
-  ///
-  /// [ink] 由宿主按主题给（内核不读 Theme，见 [kThemeInk] 的自适应规则）。
-  ui.Picture? pictureFor(Color ink) {
-    if (_picture != null &&
-        _pictureRevision == document.revision &&
-        _pictureInk == ink) {
-      return _picture;
-    }
-    _picture?.dispose();
-    _picture = recordPicture(ink: ink);
-    _pictureRevision = document.revision;
-    _pictureInk = ink;
-    return _picture;
-  }
-
-  /// 按**指定墨色**把全部已完笔迹录成一张 Picture（世界坐标）。
-  ///
-  /// 颜色等于 [kThemeInk] 的笔迹按 [ink] 绘制，其余按各自存储色（见 [resolveInk]）。
-  /// **所有权归调用方**：导出与 AI 输入要的是"白底黑墨"、与界面主题无关，故各自
-  /// 用 [kThemeInk] 录一张、用完 `dispose()`——直接复用界面的缓存会在暗色下把
-  /// 浅墨导到白底上（白底白墨 = 一张空图）。
-  ui.Picture recordPicture({required Color ink}) {
-    final ui.PictureRecorder recorder = ui.PictureRecorder();
-    final ui.Canvas canvas = ui.Canvas(recorder);
-    for (final InkStroke stroke in document.strokes) {
-      canvas.drawPath(
-        stroke.outline,
-        ui.Paint()..color = resolveInk(stroke.color, ink),
-      );
-    }
-    return recorder.endRecording();
-  }
-
   void setViewport(Size size) {
     if (_viewport == size) return;
     _viewport = size;
@@ -536,7 +460,6 @@ class CanvasController extends ChangeNotifier {
   void setTool(CanvasTool value) {
     if (tool == value) return;
     tool = value;
-    _selection.clear();
     _selectedItems.clear();
     _selectedEdge = null;
     _pendingFrom = null;
@@ -562,7 +485,6 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 换笔色（[kThemeInk] = 跟随主题，见该常量）。
   ///
   /// 三个笔刷 setter 都要 `notifyListeners`：工具条上的"当前墨色"圆点靠它刷新
   /// ——只改字段的话用户改完颜色看不到任何反馈。
@@ -726,16 +648,14 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 删除当前选中（笔迹 + item，框选 → Delete）。
+  /// 删除当前选中（item + 连线，框选 → Delete）。
   void deleteSelection() {
     if (!hasSelection) return;
-    if (_selection.isNotEmpty) document.removeStrokes(_selection);
     if (_selectedItems.isNotEmpty) document.removeItems(_selectedItems);
     if (_selectedEdge != null) {
       document.removeEdges(<CanvasEdge>[_selectedEdge!]);
       _selectedEdge = null;
     }
-    _selection.clear();
     _selectedItems.clear();
     // 删掉的可能是别人的输入 ⇒ 重算过期状态。
     refreshStaleness();
@@ -745,7 +665,6 @@ class CanvasController extends ChangeNotifier {
   /// 选中给定 item（替换当前选区）。插入形状/图片后"落地即选中"，于是可以马上
   /// 拖动、缩放；也是属性面板将来取"选中了什么"的入口。
   void selectItems(Iterable<CanvasItem> items) {
-    _selection.clear();
     _selectedItems
       ..clear()
       ..addAll(items);
@@ -755,7 +674,6 @@ class CanvasController extends ChangeNotifier {
 
   void clearSelection() {
     if (!hasSelection) return;
-    _selection.clear();
     _selectedItems.clear();
     _selectedEdge = null;
     notifyListeners();
@@ -872,7 +790,7 @@ class CanvasController extends ChangeNotifier {
     final Rect box = region.bbox;
     if (box.width < 1 || box.height < 1) return out;
     final bool hasContent =
-        document.itemsIn(box).isNotEmpty || document.strokesIn(box).isNotEmpty;
+        document.itemsIn(box).isNotEmpty;
     if (!hasContent) return out;
     out['image'] = await rasterizeRegion(document, box);
     if (region.maskRef != null) {
@@ -904,7 +822,6 @@ class CanvasController extends ChangeNotifier {
   // ───────────────────────── 输入流水线 ─────────────────────────
 
   void onPointerDown(PointerDownEvent event) {
-    if (_isPalm(event)) return;
 
     // 中键 / 空格 / 抓手工具 ⇒ 平移，优先级最高（不与绘制冲突）。
     final bool wantsPan =
@@ -1019,9 +936,7 @@ class CanvasController extends ChangeNotifier {
 
     final Rect? box = _marquee;
     if (box != null) {
-      _selection
-        ..clear()
-        ..addAll(document.strokesIn(box));
+      // 框选粒度=item（导图作为容器整体选中，内部节点无独立 item）。
       _selectedItems
         ..clear()
         ..addAll(document.itemsIn(box));
@@ -1138,8 +1053,7 @@ class CanvasController extends ChangeNotifier {
     if (hit != null) {
       _selectedEdge = hit;
       _selectedItems.clear();
-      _selection.clear();
-      return;
+        return;
     }
     // 2) 从任意 item 起拉：起点端口由**按下位置**决定（缺口1，"从哪边拉出"）。
     final CanvasItem? item = document.hitItemAt(
@@ -1152,13 +1066,11 @@ class CanvasController extends ChangeNotifier {
       _pendingCursor = world;
       _selectedEdge = null;
       _selectedItems.clear();
-      _selection.clear();
-    } else {
+      } else {
       // 点空白：清掉连线选区（不开始拉）。
       _selectedEdge = null;
       _selectedItems.clear();
-      _selection.clear();
-    }
+      }
   }
 
   /// 进入端点拖改：记下连线与活动端。
@@ -1458,14 +1370,7 @@ class CanvasController extends ChangeNotifier {
   bool _isMiddleButton(PointerEvent event) =>
       event.buttons & kMiddleMouseButton != 0;
 
-  bool _isPalm(PointerEvent event) {
-    if (event.kind != PointerDeviceKind.touch) return false;
-    if (event.size > palmSize) return true;
-    final DateTime now = DateTime.now();
-    final DateTime? last = _lastTouchDown;
-    _lastTouchDown = now;
-    return last != null && now.difference(last) < palmWindow;
-  }
+
 
   /// 手写笔（含橡皮端）且驱动真的给了压感值。
 
@@ -1581,14 +1486,11 @@ class CanvasController extends ChangeNotifier {
     // 再通知一次（debug 下直接抛）。
     _lodSettleTimer?.cancel();
     _lodSettleTimer = null;
-    _selection.clear();
     // 图片 item 持有的 ui.Image 是引擎侧资源，必须显式释放。
     for (final CanvasItem item in document.items) {
       item.dispose();
     }
     // Picture 持有引擎侧资源，必须显式释放（GC 不会及时回收）。
-    _picture?.dispose();
-    _picture = null;
     super.dispose();
   }
 }
