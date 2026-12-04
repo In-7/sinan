@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
@@ -53,7 +52,7 @@ void main() {
     'meta': <String, Object?>{},
   };
 
-  /// 一条笔迹（字段与 `InkStroke.toJson` 逐项对齐）。
+  /// 旧存档里的笔迹 JSON（2026-12-03 后 fromJson 忽略，仅用于兼容性测试）。
   Map<String, Object?> stroke(String id, {int points = 2}) => <String, Object?>{
     'id': id,
     'version': 1,
@@ -92,11 +91,11 @@ void main() {
     double scale = 1.0,
     int schemaVersion = 2,
   }) {
+    // 2026-12-03 笔迹清理：夹具不再写 strokes / strokeOrder（内核 toJson
+    // 与行还原侧都不再写）。参数保留只为兼容已删除的笔迹专项用例调用点。
     final Map<String, Object?> document = <String, Object?>{
       'schemaVersion': schemaVersion,
-      'strokes': strokes,
       'items': items,
-      'strokeOrder': strokeOrder,
       'itemOrder': itemOrder,
     };
     // 连线是**可选键**：与内核 toJson 同口径（为空则不写），
@@ -122,7 +121,7 @@ void main() {
     'document': <String, Object?>{'id': 'root', 'type': 'page', 'children': <Object?>[]},
   });
 
-  test('首次投影：items 落成行（z 序 + 四边 + kind 拍平），meta 与墨迹一并写入', () {
+  test('首次投影：items 落成行（z 序 + 四边 + kind 拍平），meta 一并写入', () {
     final String json = canvasJson(
       items: <String, Map<String, Object?>>{
         's1': shape('s1', rect: <double>[1.5, 2.5, 11.5, 22.5]),
@@ -134,8 +133,8 @@ void main() {
       scale: 2.0,
     );
 
-    // 2 item + 1 shard + 1 meta = 4 行。
-    expect(canvas.replaceCanvasRows('n1', json), 4);
+    // 2 item + 1 meta = 3 行（2026-12-03 笔迹分片已删）。
+    expect(canvas.replaceCanvasRows('n1', json), 3);
     expect(canvas.hasRows('n1'), isTrue);
 
     final ResultSet items = db.select(
@@ -166,21 +165,6 @@ void main() {
     expect((jsonDecode(meta['camera_json'] as String) as Map)['scale'], 2.0);
     expect(meta['schema_version'], 2); // ← 画布格式版本终于有落点了
 
-    final Row shard = db
-        .select('SELECT points_blob, style_json, count FROM ink_shards WHERE note_id = ?',
-            <Object?>['n1'])
-        .single;
-    expect(shard['count'], 1); // 本片**笔数**（不是点数）
-    expect(shard['points_blob'], hasLength(2 * 3 * 4)); // 2 点 × (x,y,p) × Float32
-    final Map<String, dynamic> style =
-        jsonDecode(shard['style_json'] as String) as Map<String, dynamic>;
-    expect(style['v'], 1);
-    final List<dynamic> styleStrokes = style['strokes'] as List<dynamic>;
-    expect(
-      (styleStrokes.first as Map<String, dynamic>)['points'],
-      2,
-      reason: 'blob 是连续三元组，解码必须靠每笔的点数切片',
-    );
   });
 
   test('判变：同样内容重复保存一行不写；改一个 item 只重写那一行', () {
@@ -245,30 +229,6 @@ void main() {
     expect(db.select('SELECT COUNT(*) AS c FROM canvas_items').single['c'], 0);
     expect(db.select('SELECT COUNT(*) AS c FROM canvas_meta').single['c'], 0);
     expect(canvas.hasRows('n1'), isFalse);
-  });
-
-  test('笔迹分片：超过一片（256 笔）时按片落行', () {
-    final Map<String, Map<String, Object?>> strokes = <String, Map<String, Object?>>{
-      for (int i = 0; i < 300; i++) 'k$i': stroke('k$i'),
-    };
-    final String json = canvasJson(
-      strokes: strokes,
-      strokeOrder: strokes.keys.toList(),
-    );
-
-    canvas.replaceCanvasRows('n1', json);
-    final ResultSet shards = db.select(
-      'SELECT shard_index, count FROM ink_shards WHERE note_id = ? ORDER BY shard_index',
-      <Object?>['n1'],
-    );
-    expect(shards, hasLength(2));
-    expect(shards[0]['count'], CanvasStore.strokesPerShard);
-    expect(shards[1]['count'], 300 - CanvasStore.strokesPerShard);
-    // blob 长度 = 全部点数 × 3 分量 × Float32。
-    final Uint8List blob = db
-        .select("SELECT points_blob FROM ink_shards WHERE shard_index = 0")
-        .single['points_blob'] as Uint8List;
-    expect(blob.lengthInBytes, CanvasStore.strokesPerShard * 2 * 3 * 4);
   });
 
   test('回填（第 2 步）：存量画布补齐；空白画布不占名额、幂等可续跑', () {
@@ -357,7 +317,6 @@ void main() {
     await store.delete(note.id);
     expect(db.select('SELECT COUNT(*) AS c FROM canvas_items').single['c'], 0);
     expect(db.select('SELECT COUNT(*) AS c FROM canvas_meta').single['c'], 0);
-    expect(db.select('SELECT COUNT(*) AS c FROM ink_shards').single['c'], 0);
   });
 
   test('文档笔记（v2 块树）不会在画布表里留行', () async {
@@ -367,7 +326,7 @@ void main() {
   });
 
   group('第 3 步：校验（行 → JSON 深比较）', () {
-    test('往返：相机 / schema 版本 / z 序 / 笔迹顺序全部还原', () {
+    test('往返：相机 / schema 版本 / z 序全部还原', () {
       final String json = canvasJson(
         items: <String, Map<String, Object?>>{
           's1': shape('s1', rect: <double>[1.5, 2.5, 11.5, 22.5]),
@@ -394,37 +353,9 @@ void main() {
       expect(doc['schemaVersion'], 2);
       // 顺序是有语义的（不是"集合相等"就行）。
       expect(doc['itemOrder'], equals(<String>['s2', 's1']));
-      expect(doc['strokeOrder'], equals(<String>['k1']));
       expect((doc['items'] as Map)['s1'], isNotNull);
     });
 
-    test('笔迹浮点精度：非精确坐标也能通过（blob 是 Float32，必须量化后比较）', () {
-      // 1.1 / 2.3 在 Float32 里**无法精确表示**：存进 blob 再读回是
-      // 1.100000023841858… 不量化的话，任何带笔迹的画布都会校验失败
-      // ——而失败的表现是"永远回退 JSON"，切读永远不生效（静默）。
-      final Map<String, Object?> wobbly = <String, Object?>{
-        'id': 'k1',
-        'version': 1,
-        'color': 0xFF000000,
-        'baseWidth': 4.0,
-        'simulatePressure': true,
-        'points': <List<double>>[
-          <double>[1.1, 2.3, 0.7],
-          <double>[1234.5678, -0.0001, 0.9999999],
-        ],
-      };
-      final String json = canvasJson(
-        strokes: <String, Map<String, Object?>>{'k1': wobbly},
-        strokeOrder: <String>['k1'],
-      );
-      canvas.replaceCanvasRows('n1', json);
-
-      expect(
-        canvas.verifyCanvasRows('n1', json),
-        isTrue,
-        reason: 'Float32 往返误差让校验失效了：所有带笔迹的画布都会静默回退',
-      );
-    });
 
     test('media 侧表（派生、不落库）不参与比较', () {
       // 真实存档走 `toJson(media: _media)` ⇒ document 里带 media 清单；
@@ -526,8 +457,6 @@ void main() {
       final String json = canvasJson(
         items: <String, Map<String, Object?>>{'s1': shape('s1')},
         itemOrder: <String>['s1'],
-        strokes: <String, Map<String, Object?>>{'k1': stroke('k1')},
-        strokeOrder: <String>['k1'],
       );
       db.execute("UPDATE notes SET content = ? WHERE id = 'n1'", <Object?>[json]);
       canvas.replaceCanvasRows('n1', json);

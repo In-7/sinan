@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 ///
 /// 与 v7 那份同口径——这一版还没有 UI 消费新表（处在五步纪律的"双写"阶段），所以
 /// 重点是把设计约束钉死：
-/// 1. 两张新表齐备（`ink_shards` 是 v7 就有的，画布笔迹直接用它）；
+/// 1. 画布表齐备（`ink_shards` 已由 2026-12-03 的 v22 迁移删除）；
 /// 2. `vec_chunks` 已由 v10 落地（机制 A）；`vec_map`（vec0 时代的 rowid 映射）不应存在；
 /// 3. 外键级联、`json_valid` CHECK、`userVersion` 前进三者都成立。
 void main() {
@@ -43,18 +43,18 @@ void main() {
     for (final String t in <String>[
       'notes',
       'blocks',
-      'ink_shards',
       'canvas_items',
       'canvas_meta',
     ]) {
       expect(names, contains(t), reason: '缺少表 $t');
     }
+    expect(names, isNot(contains('ink_shards')), reason: 'v22 已删笔迹表');
     // v10 已落地向量路（机制 A）：vec_chunks 是普通表；vec_map 不该存在。
     expect(names, contains('vec_chunks'));
     expect(names, isNot(contains('vec_map')));
   });
 
-  test('v8：删笔记级联清掉 canvas_items / canvas_meta / ink_shards', () {
+  test('v8：删笔记级联清掉 canvas_items / canvas_meta', () {
     final Database db = openMigrated();
     insertCanvasNote(db, 'c1');
 
@@ -67,15 +67,10 @@ void main() {
       'INSERT INTO canvas_meta (note_id, camera_json, schema_version, updated_at) '
       "VALUES ('c1','{}',2,1)",
     );
-    db.execute(
-      'INSERT INTO ink_shards (note_id, shard_index, points_blob, count, '
-      "fingerprint, updated_at) VALUES ('c1',0,x'0000',1,'fp1:1:2',1)",
-    );
 
     db.execute("DELETE FROM notes WHERE id = 'c1'");
     expect(db.select('SELECT COUNT(*) AS c FROM canvas_items').single['c'], 0);
     expect(db.select('SELECT COUNT(*) AS c FROM canvas_meta').single['c'], 0);
-    expect(db.select('SELECT COUNT(*) AS c FROM ink_shards').single['c'], 0);
   });
 
   test('v8：canvas_items 主键是 (note_id, id)——item id 跨画布会撞号', () {

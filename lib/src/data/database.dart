@@ -543,6 +543,15 @@ class AppDatabase {
       db.userVersion = 21;
     }
 
+    // v22：笔迹内核清理——物理删除 ink_shards 表（2026-12-03 用户定）。
+    // ⚠️ 不可逆：旧画布上的笔迹数据随这张表一起消失。笔记正文 `notes.content`
+    // 里的 `strokes` / `strokeOrder` 键由 CanvasDocument.fromJson 忽略，下次
+    // 防抖保存时自然被覆盖掉（无需逐个改写 JSON）。
+    if (db.userVersion < 22) {
+      db.execute('DROP TABLE IF EXISTS ink_shards;');
+      db.userVersion = 22;
+    }
+
     // 主键自愈：早期 v8（本会话中途修正过）把 `canvas_items` 的主键建成了单列 id。
     // 表是**影子副本**（只写不读，画布仍从 `notes.content` 读）⇒ 重建不丢用户数据，
     // 下一轮保存或回填会把它重新写满。见 [_canvasItemsDdl] 的主键说明。

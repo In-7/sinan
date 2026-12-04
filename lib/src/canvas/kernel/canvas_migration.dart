@@ -25,6 +25,9 @@
 /// - **v1**：`strokes` / `items` 是**数组**，列表顺序即 z 序（无显式 order 键）；
 /// - **v2**：`strokes` / `items` 是 **id-keyed map** + 显式 `strokeOrder` /
 ///   `itemOrder`（2026-09 起）。
+/// - **2026-12-03 笔迹清理**：`strokes` / `strokeOrder` 在迁移时**直接丢弃**
+///   （旧画布上的笔迹数据已随 DB v22 删除 `ink_shards` 表清除）。`items` 的
+///   v1→v2 转换逻辑不变。
 const int kCanvasSchemaVersion = 2;
 
 abstract final class CanvasMigrations {
@@ -63,28 +66,15 @@ abstract final class CanvasMigrations {
     return raw is num ? raw.toInt() : 1;
   }
 
-  /// v1 → v2：`strokes` / `items` 由**数组**改成 **id-keyed map**，并把原来的
-  /// 列表顺序提升为显式的 `strokeOrder` / `itemOrder`。
+  /// v1 → v2：`items` 由**数组**改成 **id-keyed map**，列表顺序提升为显式
+  /// `itemOrder`。`strokes` / `strokeOrder` 直接丢弃（2026-12-03 笔迹清理）。
   ///
   /// 没有 `id` 的畸形条目**跳过**（v2 的 map 需要一个键；宁可少一条脏数据，
   /// 也不能造出空键把别的条目顶掉）。
   static Map<String, dynamic> _v1ToV2(Map<String, dynamic> j) {
-    final Map<String, dynamic> out = Map<String, dynamic>.of(j);
-
-    final Object? strokes = j['strokes'];
-    if (strokes is List) {
-      final Map<String, dynamic> map = <String, dynamic>{};
-      final List<String> order = <String>[];
-      for (final Object? s in strokes) {
-        if (s is Map && s['id'] is String) {
-          final String id = s['id'] as String;
-          map[id] = s;
-          order.add(id);
-        }
-      }
-      out['strokes'] = map;
-      out['strokeOrder'] = order;
-    }
+    final Map<String, dynamic> out = Map<String, dynamic>.of(j)
+      ..remove('strokes')
+      ..remove('strokeOrder');
 
     final Object? items = j['items'];
     if (items is List) {

@@ -38,7 +38,7 @@ const int _aiCandidateLimit = 12;
 /// 画布 JSON（[CanvasController.toJson]：相机 + 文档）就存在该笔记的
 /// `notes.content` 里——因为「画布」是一种**笔记形态**（[NoteKind.canvas]），
 /// 与块树文档是两条互不干扰的笔记，故不需要额外列/表。
-/// （墨迹的分片二进制存储见 `docs/data_layer.md` 的 `ink_shards`，属后续优化。）
+/// （2026-12-03 笔迹清理后，`ink_shards` 表已由 DB v22 删除。）
 ///
 /// ## 与块编辑器同级
 /// 右侧内容区按当前笔记的 `kind` 二选一挂载：文档笔记 → 块编辑器，

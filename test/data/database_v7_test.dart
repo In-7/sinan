@@ -36,7 +36,7 @@ void main() {
       r['name'] as String,
   ];
 
-  test('v7：新表齐备，userVersion 前进到 7', () {
+  test('v7：新表齐备，userVersion 前进到 7（笔迹表已由 v22 删除）', () {
     final Database db = openMigrated();
 
     expect(db.userVersion, greaterThanOrEqualTo(7));
@@ -46,13 +46,14 @@ void main() {
       'notes',
       'settings',
       'blocks',
-      'ink_shards',
       'chunks_fts',
       'index_state',
       'rag_meta',
     ]) {
       expect(names, contains(t), reason: '缺少表 $t');
     }
+    // 2026-12-03 笔迹清理：v7 曾建 ink_shards，v22 已 DROP。
+    expect(names, isNot(contains('ink_shards')));
     // v10 已落地向量路（机制 A，docs/data_layer.md 6.7）：`vec_chunks` 是
     // **普通表**；`vec_map` 是 vec0 时代的 rowid 映射，机制 A 下不该存在。
     expect(names, contains('vec_chunks'));
@@ -129,7 +130,7 @@ void main() {
     );
   });
 
-  test('v7：删笔记级联清掉 blocks / ink_shards，母块级联清子块', () {
+  test('v7：删块级联清子块与索引（笔迹表已由 v22 删除）', () {
     final Database db = openMigrated();
     insertNote(db, 'n1');
 
@@ -140,10 +141,6 @@ void main() {
     db.execute(
       'INSERT INTO blocks (id, note_id, type, ord, parent_id, created_at, '
       "updated_at, fingerprint) VALUES ('子','n1','paragraph',1024,'母',1,1,'fp1:1:2')",
-    );
-    db.execute(
-      'INSERT INTO ink_shards (note_id, shard_index, points_blob, count, '
-      "fingerprint, updated_at) VALUES ('n1',0,x'0000',3,'fp1:1:3',1)",
     );
     db.execute(
       "INSERT INTO index_state (block_id, fingerprint, model, updated_at) "
@@ -160,8 +157,6 @@ void main() {
     );
     expect(db.select('SELECT COUNT(*) AS c FROM index_state').single['c'], 0);
 
-    db.execute("DELETE FROM notes WHERE id = 'n1'");
-    expect(db.select('SELECT COUNT(*) AS c FROM ink_shards').single['c'], 0);
   });
 
   test('v7：index_state 以 block_id 为主键，重复索引是覆盖而非堆积', () {

@@ -123,11 +123,12 @@ void main() {
     Map<String, Map<String, Object?>>? edges,
     double scale = 1.0,
   }) {
+    // 2026-12-03 笔迹清理：新建夹具不再写 strokes / strokeOrder（内核 toJson
+    // 也不再写）。仍接受这两个参数只是为了让笔迹专项用例的调用点保持可编译，
+    // 它们的值会被忽略——那些用例本身在该文件中已删除。
     final Map<String, Object?> document = <String, Object?>{
       'schemaVersion': 2,
-      'strokes': strokes,
       'items': items,
-      'strokeOrder': strokeOrder,
       'itemOrder': itemOrder,
     };
     if (edges != null) document['edges'] = edges;
@@ -229,7 +230,7 @@ void main() {
       expect((rebuilt['gen']! as Map)['seed'], 42);
     });
 
-    test('A4 全家福：形状×2 + 图片×2 + 卡片 + 连线 + 笔迹，一次往返且内核能吃下', () {
+    test('A4 全家福：形状×2 + 图片×2 + 卡片 + 连线，一次往返且内核能吃下', () {
       final String json = canvasJson(
         items: <String, Map<String, Object?>>{
           'r1': shape('r1', rect: <double>[1.5, 2.5, 11.5, 22.5]),
@@ -240,17 +241,14 @@ void main() {
           'c2': card('c2', 'b2', '想法二', rect: <double>[80, 0, 130, 40]),
         },
         itemOrder: <String>['r1', 'o1', 'i1', 'a1', 'c1', 'c2'],
-        strokes: <String, Map<String, Object?>>{'k1': stroke('k1', points: 3)},
-        strokeOrder: <String>['k1'],
         edges: <String, Map<String, Object?>>{'e1': edge('e1', 'b1', 'b2')},
         scale: 1.5,
       );
       canvas.replaceCanvasRows('n1', json);
 
-      // 六行 item、一条边、一片墨迹、两个卡片内容块、一行 meta。
+      // 六行 item、一条边、两个卡片内容块、一行 meta。
       expect(countOf('canvas_items'), 6);
       expect(countOf('canvas_edges'), 1);
-      expect(countOf('ink_shards'), 1);
       expect(countOf('blocks'), 2);
       expect(countOf('canvas_meta'), 1);
       expect(canvas.verifyCanvasRows('n1', json), isTrue);
@@ -356,34 +354,6 @@ void main() {
       expectReadEquals(j2);
     });
 
-    test('B3 笔迹跨分片缩容：300 → 10 笔时尾分片被删，切读仍一致', () {
-      Map<String, Map<String, Object?>> strokesOf(int n) =>
-          <String, Map<String, Object?>>{
-            for (int i = 0; i < n; i++) 'k$i': stroke('k$i'),
-          };
-
-      final String big = canvasJson(
-        strokes: strokesOf(300),
-        strokeOrder: <String>[for (int i = 0; i < 300; i++) 'k$i'],
-      );
-      canvas.replaceCanvasRows('n1', big);
-      expect(countOf('ink_shards'), 2);
-
-      final String small = canvasJson(
-        strokes: strokesOf(10),
-        strokeOrder: <String>[for (int i = 0; i < 10; i++) 'k$i'],
-      );
-      // 片 0 内容变了要重写、片 1 整体消失要删（+ meta：笔迹 id 集合变了）。
-      expect(canvas.replaceCanvasRows('n1', small), greaterThan(0));
-      expect(
-        db
-            .select('SELECT shard_index FROM ink_shards ORDER BY shard_index')
-            .map((Row r) => r['shard_index']),
-        <int>[0],
-        reason: '缩容后尾分片残留 = 删掉的笔迹还在表里',
-      );
-      expectReadEquals(small);
-    });
 
     test('B4 连线增删：切读跟随最新边集合', () {
       Map<String, Map<String, Object?>> items() =>
@@ -447,8 +417,6 @@ void main() {
             's2': shape('s2'),
           },
           itemOrder: <String>['s1', 's2'],
-          strokes: <String, Map<String, Object?>>{'k1': stroke('k1')},
-          strokeOrder: <String>['k1'],
         );
         canvas.replaceCanvasRows('n1', j);
         if (i % 10 == 0) {
@@ -522,48 +490,6 @@ void main() {
       }
     });
 
-    test('C3 大画布：500 item + 600 笔（3 分片）往返，二次保存零写入', () {
-      final Map<String, Map<String, Object?>> items =
-          <String, Map<String, Object?>>{
-            for (int i = 0; i < 500; i++)
-              's$i': shape(
-                's$i',
-                kind: i.isEven ? 'rectangle' : 'ellipse',
-                rect: <double>[i * 2.0, 0, i * 2.0 + 5, 8],
-              ),
-          };
-      final Map<String, Map<String, Object?>> strokes =
-          <String, Map<String, Object?>>{
-            for (int i = 0; i < 600; i++) 'k$i': stroke('k$i'),
-          };
-      final String big = canvasJson(
-        items: items,
-        itemOrder: <String>[for (int i = 0; i < 500; i++) 's$i'],
-        strokes: strokes,
-        strokeOrder: <String>[for (int i = 0; i < 600; i++) 'k$i'],
-      );
-
-      expect(canvas.replaceCanvasRows('n1', big), greaterThan(0));
-      expect(countOf('canvas_items'), 500);
-      expect(countOf('ink_shards'), 3); // ceil(600/256)
-      expect(canvas.verifyCanvasRows('n1', big), isTrue);
-
-      // 防抖再来一次：判变必须拦住全部 500+3 行（写放大红线）。
-      expect(canvas.replaceCanvasRows('n1', big), 0, reason: '大画布重复保存产生了写放大');
-
-      // 改一个 item：只动该 item + meta（z 序集合没变，几何行一行）。
-      final Map<String, Map<String, Object?>> moved =
-          Map<String, Map<String, Object?>>.of(items);
-      moved['s250'] = shape('s250', rect: <double>[-100, -100, -90, -90]);
-      final String big2 = canvasJson(
-        items: moved,
-        itemOrder: <String>[for (int i = 0; i < 500; i++) 's$i'],
-        strokes: strokes,
-        strokeOrder: <String>[for (int i = 0; i < 600; i++) 'k$i'],
-      );
-      expect(canvas.replaceCanvasRows('n1', big2), 1);
-      expect(canvas.verifyCanvasRows('n1', big2), isTrue);
-    });
 
     test('C4 事务重入：投影在未提交事务中失败时不留半行写入', () {
       final String base = canvasJson(
@@ -854,7 +780,7 @@ void main() {
   // ── F. 级联：删笔记 / 删块不残留孤儿 ───────────────────────────────
 
   group('F 级联完整性', () {
-    test('F1 删画布笔记：几何/连线/meta/墨迹/自有卡片块五张表全清空', () async {
+    test('F1 删画布笔记：几何/连线/meta/自有卡片块四张表全清空', () async {
       final Note cv = store.create(
         kind: NoteKind.canvas,
         content: canvasJson(
@@ -864,22 +790,18 @@ void main() {
             's1': shape('s1'),
           },
           itemOrder: <String>['c1', 'c2', 's1'],
-          strokes: <String, Map<String, Object?>>{'k1': stroke('k1')},
-          strokeOrder: <String>['k1'],
           edges: <String, Map<String, Object?>>{'e1': edge('e1', 'b1', 'b2')},
         ),
       );
       expect(countOf('canvas_items'), 3);
       expect(countOf('canvas_edges'), 1);
       expect(countOf('canvas_meta'), 1);
-      expect(countOf('ink_shards'), 1);
       expect(countOf('blocks'), 2);
 
       await store.delete(cv.id);
       expect(countOf('canvas_items'), 0);
       expect(countOf('canvas_edges'), 0);
       expect(countOf('canvas_meta'), 0);
-      expect(countOf('ink_shards'), 0);
       expect(countOf('blocks'), 0, reason: '自有卡片块没随笔记级联删除');
     });
 

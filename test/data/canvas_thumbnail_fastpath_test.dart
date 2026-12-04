@@ -114,17 +114,6 @@ void main() {
     'meta': <String, Object?>{},
   };
 
-  Map<String, Object?> stroke(String id, {int points = 2}) => <String, Object?>{
-    'id': id,
-    'version': 1,
-    'color': 0xFF000000,
-    'baseWidth': 4.0,
-    'simulatePressure': true,
-    'points': <List<double>>[
-      for (int i = 0; i < points; i++) <double>[i * 1.0, i * 2.0, 0.5],
-    ],
-  };
-
   String canvasJson({
     Map<String, Map<String, Object?>> items = const {},
     List<String> itemOrder = const <String>[],
@@ -312,24 +301,23 @@ void main() {
     expect(store.canvasThumbnailItemJson(doc.id), isNull);
   });
 
-  // ── 3. 纯笔迹 0-item：content 再大也命中快路径，直接空水印 ────────────
+  // ── 3. 0-item 重画布：content 再大也命中快路径，直接空水印 ────────────
 
-  test('3 纯笔迹重画布（>128KB、0 item）命中快路径且返回空列表', () {
-    final String huge = canvasJson(
-      strokes: <String, Map<String, Object?>>{
-        for (int i = 0; i < 400; i++) 'k$i': stroke('k$i', points: 80),
-      },
-      strokeOrder: <String>[for (int i = 0; i < 400; i++) 'k$i'],
-    );
+  test('3 0-item 重画布（>128KB）命中快路径且返回空列表', () {
+    // 2026-12-03 笔迹清理后，用 document 上的大 meta 字段造体积（不再靠笔迹）。
+    final Map<String, Object?> doc = jsonDecode(canvasJson()) as Map<String, Object?>;
+    (doc['document'] as Map<String, Object?>)['meta'] = <String, Object?>{
+      'pad': 'x' * (130 * 1024),
+    };
+    final String huge = jsonEncode(doc);
     expect(huge.length, greaterThan(128 * 1024));
 
     final Note n = store.create(kind: NoteKind.canvas, content: huge);
-    expect(countOf('ink_shards'), greaterThan(1));
 
     final List<Map<String, dynamic>>? rows = store.canvasThumbnailItemJson(
       n.id,
     );
-    expect(rows, isNotNull, reason: '纯笔迹画布本该靠 #0 闸门命中快路径');
+    expect(rows, isNotNull, reason: '0-item 重画布本该靠 #0 闸门命中快路径');
     expect(rows, isEmpty);
     // 与降落伞路径同口径：空 item ⇒ null ⇒ UI 落水印。
     expect(thumbnailFromItemJson(rows!), isNull);
@@ -387,7 +375,7 @@ void main() {
     expect(store.canvasThumbnailItemJson(n.id), isNotNull);
   });
 
-  test('5b 纯笔迹编辑：几何 0 变化，闸门随新 hash 刷新，仍命中', () async {
+  test('5b 仅相机编辑：几何 0 变化，闸门随新 hash 刷新，仍命中', () async {
     final String shapeOnly = canvasJson(
       items: <String, Map<String, Object?>>{'s1': shape('s1')},
       itemOrder: <String>['s1'],
@@ -399,13 +387,13 @@ void main() {
             ]).single['content_hash']
             as String;
 
-    final String withStroke = canvasJson(
+    final Map<String, Object?> changed = jsonDecode(canvasJson(
       items: <String, Map<String, Object?>>{'s1': shape('s1')},
       itemOrder: <String>['s1'],
-      strokes: <String, Map<String, Object?>>{'k1': stroke('k1')},
-      strokeOrder: <String>['k1'],
-    );
-    expect(await store.updateContent(n.id, withStroke, plainText: ''), isTrue);
+    )) as Map<String, Object?>;
+    (changed['camera'] as Map<String, Object?>)['scale'] = 2.0;
+    final String cameraOnly = jsonEncode(changed);
+    expect(await store.updateContent(n.id, cameraOnly, plainText: ''), isTrue);
     final String after =
         db.select('SELECT content_hash FROM notes WHERE id = ?', <Object?>[
               n.id,
@@ -416,7 +404,7 @@ void main() {
     final List<Map<String, dynamic>>? rows = store.canvasThumbnailItemJson(
       n.id,
     );
-    expect(rows, isNotNull, reason: '笔迹-only 编辑后闸门没跟上新 hash');
+    expect(rows, isNotNull, reason: '相机-only 编辑后闸门没跟上新 hash');
     expect(rows!.length, 1);
     expect(rows.single['id'], 's1');
   });

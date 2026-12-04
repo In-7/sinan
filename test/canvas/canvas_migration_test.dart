@@ -40,14 +40,14 @@ void main() {
   };
 
   group('迁移链', () {
-    test('v1（双 List、无版本键）⇒ v2（id-keyed map + 显式 order）', () {
+    test('v1（双 List、无版本键）⇒ v2（items id-keyed map + 显式 order；笔迹丢弃）', () {
       final Map<String, dynamic> out = CanvasMigrations.migrate(v1Doc());
       expect(out['schemaVersion'], kCanvasSchemaVersion);
-      expect(out['strokes'], isA<Map<String, dynamic>>());
       expect(out['items'], isA<Map<String, dynamic>>());
-      expect(out['strokeOrder'], <String>['s1']);
       expect(out['itemOrder'], <String>['i1']);
-      // 内容不能丢：map 里就是原来那条。
+      // 2026-12-03 笔迹清理：旧存档的 strokes / strokeOrder 在迁移时丢弃。
+      expect(out.containsKey('strokes'), isFalse);
+      expect(out.containsKey('strokeOrder'), isFalse);
       expect((out['items'] as Map<String, dynamic>)['i1'], isNotNull);
     });
 
@@ -55,9 +55,7 @@ void main() {
       final Map<String, dynamic> once = CanvasMigrations.migrate(v1Doc());
       final Map<String, dynamic> twice = CanvasMigrations.migrate(once);
       expect(twice['schemaVersion'], kCanvasSchemaVersion);
-      expect(twice['strokeOrder'], once['strokeOrder']);
       expect(twice['itemOrder'], once['itemOrder']);
-      expect(twice['strokes'], once['strokes']);
       expect(twice['items'], once['items']);
     });
 

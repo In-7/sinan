@@ -1,6 +1,4 @@
 import 'dart:convert';
-import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
@@ -31,12 +29,6 @@ class CanvasStore {
 
   final Database db;
 
-  /// 一片笔迹装多少笔（`docs/data_layer.md` 第五节：256~512）。
-  ///
-  /// 第 1 步先用**固定分片**：真正的增量粒度（"只重写最后变动的那片"）等切读跑通、
-  /// 分片策略稳定后再谈——分片边界一旦改，所有 blob 都要重排。
-  static const int strokesPerShard = 256;
-
   /// 画布卡片在 `blocks` 里的 `type` 值（与 `canvas_items.kind = 'card'` 对应）。
   static const String _cardType = 'card';
 
@@ -59,7 +51,6 @@ class CanvasStore {
     );
 
     final List<_ItemRow> items = _itemRows(document);
-    final Map<int, _ShardRow> shards = _shardRows(document);
     final Map<String, dynamic> itemMap = document['items'] is Map
         ? (document['items'] as Map).cast<String, dynamic>()
         : <String, dynamic>{};
@@ -83,15 +74,6 @@ class CanvasStore {
       for (final _ItemRow row in items)
         if (oldItems[row.id]?.fingerprint != row.fingerprint) row,
     ];
-    final Map<int, _ExistingShard> oldShards = _existingShards(noteId);
-    final List<_ShardRow> changedShards = <_ShardRow>[
-      for (final MapEntry<int, _ShardRow> e in shards.entries)
-        if (oldShards[e.key]?.fingerprint != e.value.fingerprint) e.value,
-    ];
-    final List<int> removedShards = <int>[
-      for (final int i in oldShards.keys)
-        if (!shards.containsKey(i)) i,
-    ];
     // 首次落行时 `rag_meta` 里没有指纹 ⇒ `_metaChanged` 返回 true，天然覆盖"新建"。
     final List<_EdgeRow> edges = _edgeRows(document);
     final Map<String, _ExistingEdge> oldEdges = _existingEdges(noteId);
@@ -113,8 +95,6 @@ class CanvasStore {
         changedItems.isEmpty &&
         removedEdgeIds.isEmpty &&
         changedEdges.isEmpty &&
-        removedShards.isEmpty &&
-        changedShards.isEmpty &&
         !metaChanged) {
       // 差量为 0（含「纯笔迹 / 相机编辑后几何指纹不变」）：行已与新 content
       // 等价，只需把缩略图快路径的新鲜度闸门刷新到新哈希（值没变就 0 写入）。
@@ -208,31 +188,6 @@ class CanvasStore {
       }
       edgesWritten = removedEdgeIds.length + changedEdges.length;
 
-      for (final int index in removedShards) {
-        db.execute(
-          'DELETE FROM ink_shards WHERE note_id = ? AND shard_index = ?',
-          <Object?>[noteId, index],
-        );
-      }
-      for (final _ShardRow row in changedShards) {
-        db.execute(
-          'INSERT INTO ink_shards (note_id, shard_index, points_blob, '
-          'style_json, count, fingerprint, updated_at) VALUES (?,?,?,?,?,?,?) '
-          'ON CONFLICT(note_id, shard_index) DO UPDATE SET '
-          'points_blob=excluded.points_blob, style_json=excluded.style_json, '
-          'count=excluded.count, fingerprint=excluded.fingerprint, '
-          'updated_at=excluded.updated_at',
-          <Object?>[
-            noteId,
-            row.shardIndex,
-            row.points,
-            row.styleJson,
-            row.count,
-            row.fingerprint,
-            now,
-          ],
-        );
-      }
       db.execute(
         'INSERT INTO canvas_meta (note_id, camera_json, schema_version, '
         'updated_at) VALUES (?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET '
@@ -264,8 +219,6 @@ class CanvasStore {
         changedItems.length +
         cardsWritten +
         edgesWritten +
-        removedShards.length +
-        changedShards.length +
         (metaChanged ? 1 : 0);
   }
 
@@ -332,7 +285,7 @@ class CanvasStore {
   /// `notes.content` 里的原文做**结构深比较**。
   ///
   /// 与 `BlockStore.verifyNoteBlocks` 同口径：不做字节比较（键顺序无语义），
-  /// 但**列表顺序有语义**（`itemOrder` / `strokeOrder` / 点列都是数组）。
+  /// 但**列表顺序有语义**（`itemOrder`）。
   ///
   /// 返回 false 的常见情形：content 不是画布 JSON、还没回填（没有 meta 行）、
   /// 或者两边真的不一致——第 4 步切读**必须**能拦住最后这一种。
@@ -361,16 +314,6 @@ class CanvasStore {
     if (camera is! Map<String, dynamic>) return null;
 
     final List<_ItemRowRead> items = _readItems(noteId);
-    final List<String> strokeOrder = <String>[];
-    final Map<String, dynamic> strokes = <String, dynamic>{};
-    for (final _ShardRowRead shard in _readShards(noteId)) {
-      for (final Map<String, dynamic> s in _decodeShard(shard)) {
-        final String id = s['id'] as String;
-        strokes[id] = s;
-        strokeOrder.add(id);
-      }
-    }
-
     // 卡片的**内容**在 blocks（另一半），还原时取回来拼上。
     final Map<String, String> cardTexts = _cardTexts(noteId);
     final Map<String, dynamic> itemMap = <String, dynamic>{};
@@ -389,13 +332,11 @@ class CanvasStore {
       'camera': camera,
       'document': <String, dynamic>{
         'schemaVersion': meta.schemaVersion,
-        'strokes': strokes,
         'items': itemMap,
         // ⚠️ 与内核 `toJson` **同口径：为空则不写这个键**。旧存档本来没有它，
         // 若无条件写空 map，深比较会把"原文无 edges / 还原有 edges {}"判成
         // 不一致 ⇒ 所有老画布静默回退 JSON。
         if (edgeMap.isNotEmpty) 'edges': edgeMap,
-        'strokeOrder': strokeOrder,
         'itemOrder': <String>[for (final _ItemRowRead r in items) r.id],
       },
     };
@@ -441,7 +382,7 @@ class CanvasStore {
 
   /// 主页画布缩略图的**关系表快路径**：闸门通过时直接返回按 z 序的 item JSON
   /// （canvas_items 逆投影 + blocks 拼回卡片文本），**不读 `notes.content`、
-  /// 不碰 ink_shards**——MB 级笔迹 JSON 整条绕开，也不再需要后台 Isolate。
+  /// 不依赖笔迹分片表（2026-12-03 已随 DB v22 删除）。
   ///
   /// [expectedHash] 传该笔记当前的 `notes.content_hash`。返回 null（调用方
   /// 降落伞回退 content 全文解析）的情形：
@@ -537,19 +478,6 @@ class CanvasStore {
     propsJson: r['props_json'] as String,
   );
 
-  List<_ShardRowRead> _readShards(String noteId) => <_ShardRowRead>[
-    for (final Row r in db.select(
-      'SELECT shard_index, points_blob, style_json FROM ink_shards '
-      'WHERE note_id = ? ORDER BY shard_index',
-      <Object?>[noteId],
-    ))
-      _ShardRowRead(
-        shardIndex: r['shard_index'] as int,
-        points: r['points_blob'] as Uint8List,
-        styleJson: r['style_json'] as String,
-      ),
-  ];
-
   /// 画布里各卡片的文本（`block_id` → text），供还原卡片 JSON 用。
   ///
   /// 卡片是"内容在 blocks、几何在 canvas_items"的**分裂存储**，还原时必须把两半
@@ -567,43 +495,6 @@ class CanvasStore {
     ))
       r['id'] as String: textOfProps(r['props_json'] as String?),
   };
-
-  /// 一个分片 → 若干笔的完整 JSON。
-  ///
-  /// blob 是**连续**的 Float32 三元组，每笔的点数记在
-  /// `style_json.strokes[i].points` ⇒ 必须按它切片，否则点会在笔之间串位。
-  static List<Map<String, dynamic>> _decodeShard(_ShardRowRead shard) {
-    final Map<String, dynamic> style = (jsonDecode(shard.styleJson) as Map)
-        .cast<String, dynamic>();
-    final List<Object?> metas =
-        (style['strokes'] as List?) ?? const <Object?>[];
-    final Float32List floats = Float32List.view(
-      shard.points.buffer,
-      shard.points.offsetInBytes,
-      shard.points.lengthInBytes ~/ 4,
-    );
-    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
-    int i = 0;
-    for (final Object? raw in metas) {
-      if (raw is! Map) continue;
-      final Map<String, dynamic> meta = raw.cast<String, dynamic>();
-      final int n = (meta['points'] as num?)?.toInt() ?? 0;
-      final List<List<double>> points = <List<double>>[];
-      for (int k = 0; k < n && i + 2 < floats.length; k++) {
-        points.add(<double>[floats[i], floats[i + 1], floats[i + 2]]);
-        i += 3;
-      }
-      out.add(<String, dynamic>{
-        'id': meta['id'],
-        'version': meta['version'],
-        'color': meta['color'],
-        'baseWidth': meta['baseWidth'],
-        'simulatePressure': meta['simulatePressure'],
-        'points': points,
-      });
-    }
-    return out;
-  }
 
   /// item 行 → item JSON。各子类字段不同，**不多写也不少写**：多一个键或
   /// 少一个键都会让深比较失败（对照 `ShapeItem.toJson` 等）。
@@ -694,52 +585,26 @@ class CanvasStore {
 
   /// 比较前的**归一化**（与 `BlockStore._normalize` 同职责，规则各自不同）。
   ///
-  /// 两件事，都是"不这么做就永远比不上"：
-  /// 1. **剔除 `media`**：派生侧表、刻意不落库 ⇒ 还原侧根本没有它；
-  /// 2. **`points` 按 Float32 量化**：blob 存 Float32 而原文是 double
-  ///    （如 `1.1` 存进去读回是 `1.100000023841858`）⇒ 不量化则所有带笔迹
-  ///    的画布都校验失败。
-  ///
-  /// ⚠️ `rect` / `angle` / `strokeWidth` 存在 REAL 列（SQLite REAL = double）
-  /// ⇒ **没有**精度损失，不需要量化。
+  /// 剔除还原侧根本没有的键：
+  /// - `media`：派生侧表、刻意不落库；
+  /// - `strokes` / `strokeOrder`：2026-12-03 笔迹清理后不再投影到行/还原，
+  ///   但**存量画布 JSON 里可能还留着这两个键**——不忽略的话，老画布的
+  ///   深比较永远失败、切读永远回退 JSON（静默，但性能与一致性都坏掉）。
   static Object? _normalize(Object? node) {
     if (node is List) {
       return <Object?>[for (final Object? c in node) _normalize(c)];
     }
     if (node is! Map) return node;
+    const Set<Object?> ignored = <Object?>{'media', 'strokes', 'strokeOrder'};
     return <Object?, Object?>{
       for (final MapEntry<Object?, Object?> e in node.entries)
-        if (e.key != 'media')
-          e.key: e.key == 'points'
-              ? _quantizePoints(e.value)
-              : _normalize(e.value),
+        if (!ignored.contains(e.key))
+          e.key: _normalize(e.value),
     };
   }
 
-  /// 点列（三元组数组）按 Float32 往返一次，与 blob 同精度。
-  static Object? _quantizePoints(Object? raw) {
-    if (raw is! List) return _normalize(raw);
-    final Float32List buf = Float32List(1);
-    return <Object?>[
-      for (final Object? triple in raw)
-        if (triple is List)
-          <Object?>[for (final Object? v in triple) _quantize(v, buf)]
-        else
-          triple,
-    ];
-  }
-
-  /// 单个数按 Float32 往返一次；非数值原样返回。
-  static Object? _quantize(Object? v, Float32List buf) {
-    if (v is! num) return v;
-    buf[0] = v.toDouble();
-    return buf[0];
-  }
-
-  // ── 解析与投影 ────────────────────────────────────────────────────
-
   /// 画布 JSON 的格式门闩：顶层是 `{camera, document}`，且 document 里带
-  /// `strokes` / `items`。**不是画布内容就返回 null**（v2 块树、Delta、空串都在这里
+  /// `items`。**不是画布内容就返回 null**（v2 块树、Delta、空串都在这里
   /// 被挡掉），于是它可以像 `replaceNoteBlocks` 一样被无脑调用。
   static Map<String, dynamic>? _parseCanvasDocument(String content) {
     if (content.trim().isEmpty) return null;
@@ -753,7 +618,7 @@ class CanvasStore {
     final Object? camera = decoded['camera'];
     final Object? document = decoded['document'];
     if (camera is! Map || document is! Map) return null;
-    if (document['strokes'] is! Map && document['items'] is! Map) return null;
+    if (document['items'] is! Map) return null;
     return decoded;
   }
 
@@ -887,80 +752,6 @@ class CanvasStore {
       propsJson: jsonEncode(edgeProps),
       fingerprint: contentFingerprint(jsonEncode(e)),
     );
-  }
-
-  static Map<int, _ShardRow> _shardRows(Map<String, dynamic> document) {
-    final Object? strokesRaw = document['strokes'];
-    if (strokesRaw is! Map) return const <int, _ShardRow>{};
-    final Map<String, dynamic> strokes = strokesRaw.cast<String, dynamic>();
-    final List<Object?> order =
-        (document['strokeOrder'] as List?) ?? const <Object?>[];
-
-    final List<Map<String, dynamic>> list = <Map<String, dynamic>>[];
-    final Set<String> seen = <String>{};
-    for (final Object? id in order) {
-      if (id is! String) continue;
-      final Object? s = strokes[id];
-      if (s is Map && seen.add(id)) list.add(s.cast<String, dynamic>());
-    }
-    for (final MapEntry<String, dynamic> e in strokes.entries) {
-      if (seen.contains(e.key)) continue;
-      if (e.value is Map) list.add((e.value as Map).cast<String, dynamic>());
-    }
-
-    final Map<int, _ShardRow> shards = <int, _ShardRow>{};
-    for (int start = 0; start < list.length; start += strokesPerShard) {
-      final List<Map<String, dynamic>> slice = list.sublist(
-        start,
-        math.min(start + strokesPerShard, list.length),
-      );
-      final int index = start ~/ strokesPerShard;
-      shards[index] = _ShardRow(
-        shardIndex: index,
-        points: _encodePoints(slice),
-        styleJson: jsonEncode(<String, dynamic>{
-          'v': 1,
-          'strokes': <Map<String, dynamic>>[
-            for (final Map<String, dynamic> s in slice)
-              <String, dynamic>{
-                'id': s['id'],
-                'color': s['color'],
-                'baseWidth': s['baseWidth'],
-                'simulatePressure': s['simulatePressure'],
-                'version': s['version'],
-                // blob 是**连续**的 Float32 三元组 ⇒ 解码必须知道每笔几个点。
-                'points': (s['points'] as List?)?.length ?? 0,
-              },
-          ],
-        }),
-        count: slice.length,
-        // 指纹取**源 JSON**：它包含点坐标，所以坐标一动指纹就变（比只哈希样式可靠）。
-        fingerprint: contentFingerprint(jsonEncode(slice)),
-      );
-    }
-    return shards;
-  }
-
-  /// 一个分片的点列 → 连续 Float32 三元组 `(x, y, pressure)`。
-  /// 每笔的点数记在 `style_json.strokes[i].points`，解码时按它切片。
-  static Uint8List _encodePoints(List<Map<String, dynamic>> slice) {
-    int total = 0;
-    for (final Map<String, dynamic> s in slice) {
-      total += (s['points'] as List?)?.length ?? 0;
-    }
-    final Float32List out = Float32List(total * 3);
-    int i = 0;
-    for (final Map<String, dynamic> s in slice) {
-      final List<Object?>? points = s['points'] as List?;
-      if (points == null) continue;
-      for (final Object? p in points) {
-        final List<Object?> triple = p as List;
-        out[i++] = (triple[0] as num).toDouble();
-        out[i++] = (triple[1] as num).toDouble();
-        out[i++] = (triple[2] as num).toDouble();
-      }
-    }
-    return out.buffer.asUint8List();
   }
 
   /// 把画布里的**卡片内容**同步进 `blocks`（v9）。
@@ -1140,17 +931,6 @@ class CanvasStore {
       ),
   };
 
-  Map<int, _ExistingShard> _existingShards(String noteId) =>
-      <int, _ExistingShard>{
-        for (final Row r in db.select(
-          'SELECT shard_index, fingerprint FROM ink_shards WHERE note_id = ?',
-          <Object?>[noteId],
-        ))
-          r['shard_index'] as int: _ExistingShard(
-            fingerprint: r['fingerprint'] as String,
-          ),
-      };
-
   Map<String, _ExistingEdge> _existingEdges(
     String noteId,
   ) => <String, _ExistingEdge>{
@@ -1252,21 +1032,6 @@ class _BlockOwner {
   final String text;
 }
 
-class _ShardRow {
-  const _ShardRow({
-    required this.shardIndex,
-    required this.points,
-    required this.styleJson,
-    required this.count,
-    required this.fingerprint,
-  });
-
-  final int shardIndex;
-  final Uint8List points;
-  final String styleJson;
-  final int count;
-  final String fingerprint;
-}
 
 class _ExistingItem {
   const _ExistingItem({required this.fingerprint, required this.createdAt});
@@ -1275,11 +1040,6 @@ class _ExistingItem {
   final int createdAt;
 }
 
-class _ExistingShard {
-  const _ExistingShard({required this.fingerprint});
-
-  final String fingerprint;
-}
 
 /// `canvas_meta` 的一行（相机 + 画布格式版本）。
 class _MetaRow {
@@ -1320,20 +1080,6 @@ class _ItemRowRead {
   final String? blockId;
 }
 
-/// `ink_shards` 的一行（反向投影用：blob + 样式 → 笔迹 JSON）。
-class _ShardRowRead {
-  const _ShardRowRead({
-    required this.shardIndex,
-    required this.points,
-    required this.styleJson,
-  });
-
-  final int shardIndex;
-
-  /// 连续的 Float32 三元组（平台字节序；本项目目标平台是 Windows 桌面）。
-  final Uint8List points;
-  final String styleJson;
-}
 
 /// `canvas_edges` 的**写入**行。
 class _EdgeRow {
