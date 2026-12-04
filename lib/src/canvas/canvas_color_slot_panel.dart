@@ -9,7 +9,7 @@ import 'kernel/canvas_controller.dart';
 import 'kernel/canvas_item.dart';
 import 'kernel/canvas_mindmap.dart';
 import 'kernel/canvas_palette.dart';
-import 'kernel/ink_stroke.dart';
+import 'kernel/canvas_ink.dart';
 
 /// /
 ///

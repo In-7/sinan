@@ -32,26 +32,6 @@ class InkPoint {
 /// 笔迹 id 发生器（持久化与撤销命令的稳定引用）。
 int _nextStrokeId = 0;
 
-/// 「跟随主题」的墨色哨兵：笔迹颜色等于它 ⇒ 按**当前主题墨色**绘制。
-///
-/// 值刻意取 `#1F1F1F`——2026-09-17 之前这是唯一的笔色默认值（当时**没有取色器**，
-/// 所有笔迹都是它），于是一个哨兵同时解决两件事：
-/// 1. 新笔迹（[CanvasController.penColor] 默认即本值）自动跟随主题；
-/// 2. **存量画布不需要任何迁移**就一起跟随——否则暗色下就是"黑墨画黑纸"：
-///    画布底色随主题（暗色纸面 `#161616`），而 `#1F1F1F` 压在上面几乎不可识别
-///    （2026-09-17 用户截图反馈）。
-///
-/// ⚠️ 未来加取色器时注意：用户手选的"黑"必须写成**别的值**（如 `#000000`），
-/// 否则会被当成自适应墨色。
-const Color kThemeInk = Color(0xFF1F1F1F);
-
-/// 把笔迹的**存储色**解析成**实际绘制色**：[kThemeInk] → [ink]，其余原样。
-///
-/// 绘制侧三处（[CanvasController.pictureFor] 的录制、[InkPainter]、
-/// 离屏栅格化）**必须**都经它取色——各写一份三元表达式迟早漂移。
-Color resolveInk(Color strokeColor, Color ink) =>
-    strokeColor == kThemeInk ? ink : strokeColor;
-
 class InkStroke {
   InkStroke({
     String? id,

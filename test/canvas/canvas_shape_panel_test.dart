@@ -5,7 +5,7 @@ import 'package:sinan/src/canvas/canvas_surface.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/canvas/kernel/canvas_media.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart' show kThemeInk;
+import 'package:sinan/src/canvas/kernel/canvas_ink.dart' show kThemeInk;
 import 'package:sinan/src/theme/app_theme.dart';
 
 /// 图形属性面板（颜色 / 填充 / 描边粗细）的回归（2026-09-17，画布 P0 收尾）。

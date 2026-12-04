@@ -8,7 +8,7 @@ import 'package:sinan/src/canvas/kernel/canvas_insert_defaults.dart';
 import 'package:sinan/src/canvas/kernel/canvas_edge.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/canvas/kernel/canvas_mindmap.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart' show kThemeInk;
+import 'package:sinan/src/canvas/kernel/canvas_ink.dart' show kThemeInk;
 
 /// 应用层的回归（A3，2026-09-19）。
 ///

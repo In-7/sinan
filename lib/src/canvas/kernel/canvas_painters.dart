@@ -9,6 +9,7 @@ import 'canvas_edge.dart';
 import 'canvas_item.dart';
 import 'canvas_palette.dart';
 import 'canvas_snap.dart';
+import 'canvas_ink.dart';
 import 'ink_stroke.dart';
 
 /// 背景点阵网格：**屏幕坐标**下按相机绘制，间距随缩放自适应。

@@ -4,7 +4,7 @@ import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/canvas/kernel/canvas_mindmap.dart';
 import 'package:sinan/src/canvas/kernel/canvas_palette.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
+import 'package:sinan/src/canvas/kernel/canvas_ink.dart';
 
 /// 语义色槽位（对照笔记清单 #2，对标 JSON Canvas 的预设色）回归。
 ///

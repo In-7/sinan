@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'canvas_camera.dart';
 import 'canvas_controller.dart';
 import 'canvas_raster.dart';
-import 'ink_stroke.dart';
+import 'canvas_ink.dart';
 
 /// 整图导出：把 [controller] 的文档离线渲染成一张位图并落盘为 PNG。
 ///

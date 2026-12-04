@@ -5,7 +5,7 @@ import '../kernel/canvas_edge.dart';
 import '../kernel/canvas_insert_defaults.dart';
 import '../kernel/canvas_item.dart';
 import '../kernel/canvas_mindmap.dart';
-import '../kernel/ink_stroke.dart' show kThemeInk;
+import '../kernel/canvas_ink.dart' show kThemeInk;
 import 'ai_action.dart';
 
 /// 应用结果（给 UI 汇报：改了几个、加了什么、哪些被跳过）。

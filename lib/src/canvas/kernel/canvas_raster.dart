@@ -9,6 +9,7 @@ import 'canvas_document.dart';
 import 'canvas_edge.dart';
 import 'canvas_item.dart';
 import 'canvas_painters.dart';
+import 'canvas_ink.dart';
 import 'ink_stroke.dart';
 
 /// 画布**离屏渲染**模块：不经过任何 Flutter 控件，用内核 Painter 把内容直接

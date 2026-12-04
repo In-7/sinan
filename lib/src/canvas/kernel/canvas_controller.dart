@@ -17,6 +17,7 @@ import 'canvas_mindmap.dart';
 import 'canvas_palette.dart';
 import 'canvas_raster.dart';
 import 'canvas_snap.dart';
+import 'canvas_ink.dart';
 import 'ink_stroke.dart';
 
 /// 工具状态机：每种工具的「按下」行为抽成独立处理器（见 `canvas_tool_handler.dart`）。

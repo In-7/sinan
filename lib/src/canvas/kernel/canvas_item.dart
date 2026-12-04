@@ -11,7 +11,7 @@ import 'canvas_media.dart';
 import 'canvas_mindmap.dart';
 import 'canvas_palette.dart';
 import 'canvas_rich_text.dart';
-import 'ink_stroke.dart';
+import 'canvas_ink.dart';
 
 /// item 的 id 前缀（存档里 id 的形态：`item-<递增序号>`）。
 const String _itemIdPrefix = 'item-';

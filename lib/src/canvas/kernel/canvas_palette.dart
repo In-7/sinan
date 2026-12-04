@@ -1,6 +1,6 @@
 import 'dart:ui' show Color;
 
-import 'ink_stroke.dart' show kThemeInk;
+import 'canvas_ink.dart' show kThemeInk;
 
 /// 画布 item 的**语义色槽位**（对标 JSON Canvas 规范的预设色：具体色值由应用按
 /// 自身配色方案决定，规范有意不写死）。

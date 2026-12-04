@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart' show kThemeInk;
+import 'package:sinan/src/canvas/kernel/canvas_ink.dart' show kThemeInk;
 
 /// 分组**成员关系**的回归（A6，2026-09-19）。
 ///

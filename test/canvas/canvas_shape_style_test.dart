@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
-import 'package:sinan/src/canvas/kernel/ink_stroke.dart';
+import 'package:sinan/src/canvas/kernel/canvas_ink.dart';
 
 ShapeItem _shape() => ShapeItem(
       rect: const Rect.fromLTWH(0, 0, 20, 20),
