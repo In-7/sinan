@@ -103,9 +103,8 @@ class _CanvasViewState extends State<CanvasView> {
                     onPointerMove: controller.onPointerMove,
                     onPointerUp: controller.onPointerUp,
                     onPointerCancel: controller.onPointerCancel,
-                    onPointerHover: controller.onPointerHover,
                     onPointerSignal: controller.onPointerSignal,
-                  // opaque：空白区域也要能接到 hover / down（Stack 里的 CustomPaint
+                  // opaque：空白区域也要能接到 down / 滚轮（Stack 里的 CustomPaint
                   // 自身不参与命中）。
                   behavior: HitTestBehavior.opaque,
                   child: MouseRegion(

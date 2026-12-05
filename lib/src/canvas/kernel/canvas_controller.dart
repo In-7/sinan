@@ -1212,13 +1212,6 @@ class CanvasController extends ChangeNotifier {
     );
   }
 
-  void onPointerHover(PointerHoverEvent event) {
-    // 橡皮工具已移除（2026-11-22 简化交互）
-  }
-
-  /// 滚轮 / 触控板：
-  /// - Ctrl/Cmd + 滚轮 = **以光标为焦点缩放**；
-  /// - 直接滚轮 = 平移（触控板双指滑动也走这条）。
   void onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
     // 极简直觉式交互（2026-11-22）：滚轮直接缩放（以鼠标为中心），
