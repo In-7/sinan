@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter/widgets.dart';
 
 import 'canvas_ai.dart';
@@ -20,8 +21,8 @@ import 'canvas_snap.dart';
 /// 工具状态机：每种工具的「按下」行为抽成独立处理器（见 `canvas_tool_handler.dart`）。
 part 'canvas_tool_handler.dart';
 
-/// 变换手势类型：四角缩放 / 旋转。
-enum _GripKind { corner, rotate }
+/// 变换手势类型：移动（顶边中点手柄）/ 四角缩放 / 旋转。
+enum _GripKind { move, corner, rotate }
 
 /// 手势起点快照（落账时比对 rect + angle）。
 class _TransformStart {
@@ -434,6 +435,27 @@ class CanvasController extends ChangeNotifier {
   Offset? _panLast;
   Offset? _marqueeStart;
 
+  // 选择工具下的「待定按下」：先记下起点，抬手没动 = tap，动了超阈值才转成
+  // 平移或框选。手柄命中不进这里——手柄是固定区域，按下即进入对应变换手势。
+  int? _pendingPointer;
+  Offset? _pendingScreen;
+  bool _pendingShift = false;
+  CanvasItem? _pendingItem;
+
+  /// Shift 键状态读取器。默认读全局 [HardwareKeyboard]（有 binding 时）；
+  /// 纯逻辑测试无 binding 时回落 false，也可注入确定性实现。
+  bool Function() _shiftPressed = _readShiftPressed;
+  set shiftPressedForTesting(bool Function() reader) => _shiftPressed = reader;
+
+  static bool _readShiftPressed() {
+    // 纯逻辑单测没有 binding ⇒ 回落 false；真机 / widget 测试走正常路径。
+    try {
+      return HardwareKeyboard.instance.isShiftPressed;
+    } on Object {
+      return false;
+    }
+  }
+
   // item 拖动 / 缩放的交互中状态：
   // 拖动 = 起点快照（多选一起动），缩放 = 单选 + 被拖的角。
   Offset? _moveStartWorld;
@@ -450,6 +472,7 @@ class CanvasController extends ChangeNotifier {
   Offset? _gripGroupCenter; // 旋转中心（世界）
   double? _gripStartPointerAngle; // 旋转起点指针角
   List<_TransformStart>? _transformStarts; // 所有选中 item 的起点
+  Offset? _gripStartWorld; // move 手柄的手势起点（世界坐标）
 
   void setViewport(Size size) {
     if (_viewport == size) return;
@@ -848,6 +871,24 @@ class CanvasController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    // 待定按下：移动超阈值才定夺意图——Shift 转框选，否则转平移屏幕。
+    // 起点在不在 item 上都一样（2026-12-03：任意位置拖都平移）。
+    if (event.pointer == _pendingPointer && _pendingScreen != null) {
+      if ((event.localPosition - _pendingScreen!).distance <= _tapSlop) return;
+      if (_pendingShift) {
+        _marqueeStart = camera.screenToWorld(_pendingScreen!);
+        _marquee = Rect.fromPoints(_marqueeStart!, camera.screenToWorld(event.localPosition));
+      } else {
+        _panPointer = event.pointer;
+        _panLast = _pendingScreen;
+        camera.panBy(event.localPosition - _pendingScreen!);
+        _panLast = event.localPosition;
+      }
+      _pendingPointer = null;
+      _pendingScreen = null;
+      notifyListeners();
+      return;
+    }
     if (event.pointer != _activePointer) return;
 
     final Offset world = camera.screenToWorld(event.localPosition);
@@ -913,6 +954,15 @@ class CanvasController extends ChangeNotifier {
       _panLast = null;
       return;
     }
+    // 待定按下没移动 ⇒ 点击：Shift 加/减选，否则选中（再点进编辑）。
+    if (event.pointer == _pendingPointer) {
+      _handlePendingTap(_pendingItem, _pendingShift, event.localPosition);
+      _pendingPointer = null;
+      _pendingScreen = null;
+      _pendingItem = null;
+      _activePointer = null;
+      return;
+    }
     if (event.pointer != _activePointer) return;
     final Offset world = camera.screenToWorld(event.localPosition);
 
@@ -973,6 +1023,11 @@ class CanvasController extends ChangeNotifier {
   }
 
   void onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _pendingPointer) {
+      _pendingPointer = null;
+      _pendingScreen = null;
+      _pendingItem = null;
+    }
     // 取消：进行中的那条直接丢弃（不进文档，也就不进撤销栈）。
     if (event.pointer == _activePointer) {
       _marqueeStart = null;
@@ -1001,6 +1056,7 @@ class CanvasController extends ChangeNotifier {
         }
       }
       _gripKind = null;
+      _gripStartWorld = null;
       _resizeHandle = null;
       _resizeStartRect = null;
       _groupStartRect = null;
@@ -1017,6 +1073,48 @@ class CanvasController extends ChangeNotifier {
       _panPointer = null;
       _panLast = null;
     }
+  }
+
+  /// 点击（按下未移动）：Shift 加/减选；否则选中该 item，再点已选中的则进编辑。
+  /// 2026-12-03 交互定稿——移动 item 走固定手柄，点本身只负责选中/编辑。
+  void _handlePendingTap(CanvasItem? item, bool shift, Offset screen) {
+    if (shift) {
+      if (item != null) {
+        if (_selectedItems.contains(item)) {
+          _selectedItems.remove(item);
+        } else {
+          _selectedItems.add(item);
+        }
+      }
+      notifyListeners();
+      return;
+    }
+    if (item == null) {
+      _selectedItems.clear();
+      notifyListeners();
+      return;
+    }
+    // 再点已选中的单个 item ⇒ 进编辑（同 Figma / tldraw）。
+    if (_selectedItems.length == 1 && _selectedItems.single == item) {
+      final Offset world = camera.screenToWorld(screen);
+      if (item is CardItem) {
+        beginEdit(item.id);
+        notifyListeners();
+        return;
+      }
+      if (item is MindMapItem) {
+        final MindNode? node = item.nodeAt(world);
+        if (node != null) {
+          beginMindNodeEdit(item.id, node.id);
+          notifyListeners();
+          return;
+        }
+      }
+    }
+    _selectedItems
+      ..clear()
+      ..add(item);
+    notifyListeners();
   }
 
   /// 悬停：只维护橡皮光标（笔工具下不画圈，避免干扰）。
@@ -1226,6 +1324,9 @@ class CanvasController extends ChangeNotifier {
   /// 下"好点"程度一致。
   static const double _itemHitTolerance = 4;
 
+  /// tap / drag 判定阈值（屏幕像素）：按下后移动不足这个距离即视为点击。
+  static const double _tapSlop = 4;
+
   /// 命中 [screenPoint]（屏幕）是否落在选中集合的手柄 / 旋转手柄上。
   ({_GripKind kind, CanvasHandle? handle})? _gripAtScreen(Offset screenPoint) {
     final List<CanvasItem> sel = _selectedItems;
@@ -1251,6 +1352,9 @@ class CanvasController extends ChangeNotifier {
     if (CanvasHandles.hitRotation(rot, screenPoint)) {
       return (kind: _GripKind.rotate, handle: null);
     }
+    if (CanvasHandles.hitMove(cornersScreen, screenPoint)) {
+      return (kind: _GripKind.move, handle: null);
+    }
     final CanvasHandle? h = CanvasHandles.hitTest(cornersScreen, screenPoint);
     if (h != null) return (kind: _GripKind.corner, handle: h);
     return null;
@@ -1259,6 +1363,7 @@ class CanvasController extends ChangeNotifier {
   /// 记录手势起点（所有选中 item 的 rect + angle）。
   void _beginGrip(({_GripKind kind, CanvasHandle? handle}) grip, Offset world) {
     _gripKind = grip.kind;
+    _gripStartWorld = grip.kind == _GripKind.move ? world : null;
     _transformStarts = <_TransformStart>[
       for (final CanvasItem it in _selectedItems)
         _TransformStart(it, it.rect, it.angle),
@@ -1298,6 +1403,22 @@ class CanvasController extends ChangeNotifier {
   void _applyGrip(Offset world) {
     final List<_TransformStart>? starts = _transformStarts;
     if (starts == null || _gripKind == null) return;
+    if (_gripKind == _GripKind.move && _gripStartWorld != null) {
+      Offset delta = world - _gripStartWorld!;
+      // 吸附：与"点中直接拖"同口径——主 item + 其它 item 的起点矩形。
+      if (starts.isNotEmpty) {
+        final Rect mainStart = starts.first.rect;
+        final List<Rect> otherRects = <Rect>[
+          for (final CanvasItem item in document.items)
+            if (!_selectedItems.contains(item)) item.rect,
+        ];
+        delta = snapEngine.snapMove(delta, mainStart, otherRects, camera.scale);
+      }
+      for (final _TransformStart s in starts) {
+        s.item.rect = s.rect.shift(delta);
+      }
+      return;
+    }
     if (_gripKind == _GripKind.corner) {
       if (_selectedItems.length == 1 && _resizeHandle != null) {
         _selectedItems.single.rect = CanvasHandles.resizeRotated(
@@ -1346,6 +1467,7 @@ class CanvasController extends ChangeNotifier {
   void _commitGrip() {
     final List<_TransformStart>? starts = _transformStarts;
     _gripKind = null;
+    _gripStartWorld = null;
     _resizeHandle = null;
     _resizeStartRect = null;
     _groupStartRect = null;

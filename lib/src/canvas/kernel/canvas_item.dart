@@ -896,6 +896,15 @@ abstract final class CanvasHandles {
   /// 旋转手柄距顶边的屏幕像素（控制器 / 浮层共用，保持一致）。
   static const double rotateHandleDistance = 22;
 
+  /// 移动手柄：顶边中点的**屏幕**位置（旋转手柄在其上方 22px，不冲突）。
+  /// 2026-12-03 交互定稿——移动块只认这个固定手柄，其余位置拖动一律平移屏幕。
+  static Offset moveHandlePos(List<Offset> cornersScreen) =>
+      (cornersScreen[0] + cornersScreen[1]) / 2;
+
+  /// 移动手柄命中（屏幕坐标）。
+  static bool hitMove(List<Offset> cornersScreen, Offset point) =>
+      (moveHandlePos(cornersScreen) - point).distance <= hitRadius;
+
   /// 旋转后的世界四角（顺序同 [corners]）。
   static List<Offset> rotatedCorners(Rect rect, double angle) {
     if (angle == 0) return corners(rect);

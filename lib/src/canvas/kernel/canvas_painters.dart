@@ -466,6 +466,7 @@ class OverlayPainter extends CustomPainter {
           _drawHandle(canvas, c, color);
         }
         final Offset topMid = (corners[0] + corners[1]) / 2;
+        _drawHandle(canvas, topMid, color); // 移动手柄（顶边中点）
         final Offset rot = CanvasHandles.rotationHandlePos(
           corners,
           CanvasHandles.rotateHandleDistance,
@@ -484,6 +485,7 @@ class OverlayPainter extends CustomPainter {
           _drawHandle(canvas, c, color);
         }
         final Offset topMid = (corners[0] + corners[1]) / 2;
+        _drawHandle(canvas, topMid, color); // 移动手柄（顶边中点）
         final Offset rot = CanvasHandles.rotationHandlePos(
           corners,
           CanvasHandles.rotateHandleDistance,

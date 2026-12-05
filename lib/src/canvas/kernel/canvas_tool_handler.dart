@@ -29,43 +29,17 @@ class _SelectHandler extends CanvasToolHandler {
       c._beginGrip(grip, world);
       return;
     }
-    final CanvasItem? item = c.document.hitItemAt(
+    // 2026-12-03 交互定稿：按下先记「待定」，不在 down 里定夺意图——
+    // 抬手没动 = 点击（选中 / 再点编辑 / Shift 加减选），
+    // 移动超阈值 = Shift 框选、否则平移屏幕（无论起点是否落在 item 上）。
+    // 移动 item 走**固定手柄**，不靠"点中块直接拖"猜意图。
+    c._pendingPointer = event.pointer;
+    c._pendingScreen = event.localPosition;
+    c._pendingShift = c._shiftPressed();
+    c._pendingItem = c.document.hitItemAt(
       world,
       c.camera.toWorld(CanvasController._itemHitTolerance),
     );
-    if (item != null) {
-      // 再次点击**已选中的单个 item** → 进入文本编辑态
-      // （2026-11-23 从双击改为"点选中→再点编辑"，同 Figma / tldraw）。
-      if (c._selectedItems.length == 1 && c._selectedItems.first == item) {
-        if (item is CardItem) {
-          c.beginEdit(item.id);
-          return;
-        }
-        // 导图节点：命中到具体节点才进编辑（点空白只选中/拖动整图）。
-        if (item is MindMapItem) {
-          final MindNode? node = item.nodeAt(world);
-          if (node != null) {
-            c.beginMindNodeEdit(item.id, node.id);
-            return;
-          }
-        }
-      }
-      // 已在多选集合内 ⇒ 保持选区整体拖动；否则单选该 item。
-      if (!c._selectedItems.contains(item)) {
-        c._selectedItems
-          ..clear()
-          ..add(item);
-      }
-      // 起点（多选一起动）。
-      c._moveStartWorld = world;
-      c._moveStartRects = <CanvasItem, Rect>{
-        for (final CanvasItem it in c._selectedItems) it: it.rect,
-      };
-    } else {
-      c._selectedItems.clear();
-      c._marqueeStart = world;
-      c._marquee = Rect.fromPoints(world, world);
-    }
   }
 }
 

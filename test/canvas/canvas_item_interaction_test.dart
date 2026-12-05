@@ -25,38 +25,36 @@ CanvasController _controllerWithItem() {
 const int _pointer = 1;
 
 void main() {
-  test('点击选中 → 拖动 → 松开落账；撤销还原', () {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('点中 item 拖动 = 平移屏幕，item 世界坐标不动（2026-12-03 交互定稿）', () {
     final CanvasController controller = _controllerWithItem();
     final CanvasItem item = controller.document.items.single;
+    final Offset before = controller.camera.translation;
 
     controller.onPointerDown(const PointerDownEvent(
       pointer: _pointer,
       kind: PointerDeviceKind.mouse,
       position: Offset(20, 20),
     ));
-    expect(controller.selectedItems, <CanvasItem>[item]);
-
     controller.onPointerMove(const PointerMoveEvent(
       pointer: _pointer,
       kind: PointerDeviceKind.mouse,
       position: Offset(50, 45),
     ));
-    expect(item.rect, const Rect.fromLTRB(30, 25, 70, 65));
-
     controller.onPointerUp(const PointerUpEvent(
       pointer: _pointer,
       kind: PointerDeviceKind.mouse,
       position: Offset(50, 45),
     ));
-    expect(item.rect, const Rect.fromLTRB(30, 25, 70, 65));
 
-    controller.undo();
     expect(item.rect, const Rect.fromLTRB(0, 0, 40, 40));
+    expect(controller.camera.translation, isNot(before));
     controller.dispose();
   });
 
-  test('空白处按下拖出框选，松开收进 item 选区', () {
+  test('Shift + 按下拖出框选，松开收进 item 选区（2026-12-03）', () {
     final CanvasController controller = _controllerWithItem();
+    controller.shiftPressedForTesting = () => true;
 
     controller.onPointerDown(const PointerDownEvent(
       pointer: _pointer,
@@ -76,6 +74,79 @@ void main() {
 
     expect(controller.selectedItems, hasLength(1));
     expect(controller.hasSelection, isTrue);
+    controller.dispose();
+  });
+
+  test('Shift + 点击逐个加选（2026-12-03）', () {
+    final CanvasController controller = _controllerWithItem();
+    final CanvasItem item = controller.document.items.single;
+    controller.shiftPressedForTesting = () => true;
+
+    controller.onPointerDown(const PointerDownEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(20, 20),
+    ));
+    controller.onPointerUp(const PointerUpEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(20, 20),
+    ));
+
+    expect(controller.selectedItems, <CanvasItem>[item]);
+    // 再 Shift+点一次 ⇒ 减选。
+    controller.onPointerDown(const PointerDownEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(20, 20),
+    ));
+    controller.onPointerUp(const PointerUpEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(20, 20),
+    ));
+    expect(controller.selectedItems, isEmpty);
+    controller.dispose();
+  });
+
+  test('拖顶边移动手柄：item 跟手移动、松开落账可撤销（2026-12-03）', () {
+    final CanvasController controller = _controllerWithItem();
+    final CanvasItem item = controller.document.items.single;
+
+    // 先点击选中（down + up，不动）。
+    controller.onPointerDown(const PointerDownEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(20, 20),
+    ));
+    controller.onPointerUp(const PointerUpEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(20, 20),
+    ));
+    expect(controller.selectedItems, <CanvasItem>[item]);
+
+    // 顶边中点 (20, 0) 是移动手柄；拖到 (50, 25) ⇒ 位移 (30, 25)。
+    controller.onPointerDown(const PointerDownEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(20, 0),
+    ));
+    controller.onPointerMove(const PointerMoveEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(50, 25),
+    ));
+    expect(item.rect, const Rect.fromLTRB(30, 25, 70, 65));
+    controller.onPointerUp(const PointerUpEvent(
+      pointer: _pointer,
+      kind: PointerDeviceKind.mouse,
+      position: Offset(50, 25),
+    ));
+    expect(item.rect, const Rect.fromLTRB(30, 25, 70, 65));
+
+    controller.undo();
+    expect(item.rect, const Rect.fromLTRB(0, 0, 40, 40));
     controller.dispose();
   });
 
