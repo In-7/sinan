@@ -11,6 +11,7 @@ import '../data/index_job.dart';
 import '../data/markdown/md_mirror.dart';
 import '../data/retriever.dart';
 import '../canvas/kernel/canvas_ai_cache.dart';
+import '../canvas/kernel/canvas_controller.dart';
 import '../canvas/kernel/canvas_media.dart';
 import '../data/canvas_media_refs.dart';
 import '../data/note_store.dart';
@@ -954,6 +955,22 @@ final locateProvider = NotifierProvider<LocateNotifier, LocateRequest?>(
 final mediaResolverProvider = Provider<MediaResolver>(
   (Ref ref) => RelativeMediaResolver(ref.watch(appDataDirProvider)),
 );
+
+/// 当前打开的画布控制器（命令面板的 `canvas.insert.*` 由此取落点）。
+///
+/// 由 `CanvasNoteView` 在创建/替换/销毁控制器时登记；离开画布页时清空，
+/// 于是画布作用域的命令在别的页面不会被误触发。
+CanvasController? _currentCanvasController;
+
+/// 当前打开的画布控制器（命令面板 `canvas.insert.*` 的落点来源）。
+///
+/// 刻意用普通顶层变量而非 Riverpod provider：CanvasNoteView 在 initState /
+/// dispose 里登记，而 Riverpod 禁止在生命周期回调里改 provider（会在 build
+/// 期抛 "Tried to modify a provider while the widget tree was building"）。
+/// 桌面单窗口同时只有一个画布页，静态登记的语义足够且不会误命中。
+CanvasController? get currentCanvasController => _currentCanvasController;
+void registerCurrentCanvasController(CanvasController? controller) =>
+    _currentCanvasController = controller;
 
 /// AI 生成结果缓存（内容寻址，见 `canvas_ai_cache.dart`）。
 ///

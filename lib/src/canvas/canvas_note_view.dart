@@ -139,6 +139,7 @@ class _CanvasNoteViewState extends ConsumerState<CanvasNoteView>
     _store = ref.read(noteStoreProvider);
     _notes = ref.read(notesProvider.notifier);
     _controller = _createController();
+    registerCurrentCanvasController(_controller);
     // 载入时的文本就是"与库一致"的基线（见 [_syncedCardTexts]）。
     _rememberSyncedCardTexts();
     // 存量画布补齐（2026-11-21）：旧档 plain_text 为空 ⇒ 页内搜索搜不到卡片
@@ -361,6 +362,11 @@ class _CanvasNoteViewState extends ConsumerState<CanvasNoteView>
       );
     }
     _controller.removeListener(_onChanged);
+    // 命令面板的 canvas.insert.* 靠这个 provider 取 controller；页面卸载先清空，
+    // 避免残留引用指向已 dispose 的对象。
+    if (currentCanvasController == _controller) {
+      registerCurrentCanvasController(null);
+    }
     _controller.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -408,6 +414,7 @@ class _CanvasNoteViewState extends ConsumerState<CanvasNoteView>
     _controller.dispose();
     _controller = next;
     _controller.addListener(_onChanged);
+    registerCurrentCanvasController(next);
     // 新文档是**解析成功**的：载入失败的冻结闸必须解开，否则退出前落盘会被跳过。
     _loadFailed = false;
     // 导入进来的文本即新基线（见 [_syncedCardTexts]）。

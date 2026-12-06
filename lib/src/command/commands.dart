@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
+import '../canvas/kernel/canvas_controller.dart';
 import '../app/search_palette.dart';
 import '../app/settings_panel.dart';
 import '../app/stream_capture.dart';
@@ -108,6 +109,11 @@ List<Command> buildCommands(Ref ref) => <Command>[
     ],
     run: (CommandContext _) => runCreateNote(ref, NoteKind.canvas),
   ),
+
+  // ── 画布插入（2026-12-03）：命令面板第二入口，落点=视口中心。
+  // 不绑键位——单键易与编辑器/搜索框冲突，且右键菜单已是主入口。
+  // 命令层只经 providers.dart 取 controller，不直接 import canvas 内核。
+  ..._canvasInsertCommands(ref),
   // 灵感（2026-10-17）：任意界面唤起小窗，Enter 存入即关，不打断当前工作。
   // 与主页灵感输入条写的是同一张表（`stream_items`），不进笔记 / 画布。
   Command(
@@ -236,6 +242,38 @@ List<Command> buildCommands(Ref ref) => <Command>[
     },
   ),
 ];
+
+/// 画布插入命令（2026-12-03）：命令面板里搜"插入卡片"等即可在视口中心落块。
+///
+/// 刻意不绑键位：右键菜单是主入口；单键会和编辑器/搜索框冲突（见
+/// `CanvasSurface._onKeyEvent` 的 isEditing 守卫）。命令层不 import canvas 内核，
+/// 经 `currentCanvasController` 取当前画布——离开画布页即为空。
+List<Command> _canvasInsertCommands(Ref ref) {
+  final List<(String, String, CanvasInsertKind)> specs = <(String, String, CanvasInsertKind)>[
+    ('canvas.insert.card', '插入卡片', CanvasInsertKind.card),
+    ('canvas.insert.image', '插入图片', CanvasInsertKind.image),
+    ('canvas.insert.shape', '插入形状', CanvasInsertKind.shape),
+    ('canvas.insert.mindMap', '插入思维导图', CanvasInsertKind.mindMap),
+    ('canvas.insert.group', '插入分组框', CanvasInsertKind.group),
+  ];
+  return <Command>[
+    for (final (String id, String title, CanvasInsertKind kind) in specs)
+      Command(
+        id: id,
+        title: title,
+        group: CommandGroup.insert,
+        scope: CommandScope.canvas,
+        enabled: (CommandContext context) =>
+            context.isCanvas &&
+            currentCanvasController != null,
+        run: (CommandContext _) async {
+          final CanvasController? controller =
+              currentCanvasController;
+          controller?.insertBlock(kind);
+        },
+      ),
+  ];
+}
 
 /// 新建笔记并选中它（`note.new` / `canvas.new` 共用）。
 ///
