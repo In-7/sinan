@@ -112,7 +112,11 @@ class _CanvasViewState extends State<CanvasView> {
               children: <Widget>[
                 GestureDetector(
                   onSecondaryTapDown: (TapDownDetails details) {
-                    _showContextMenu(context, details.globalPosition);
+                    _showContextMenu(
+                      context,
+                      globalPosition: details.globalPosition,
+                      localPosition: details.localPosition,
+                    );
                   },
                   child: Listener(
                     onPointerDown: controller.onPointerDown,
@@ -243,17 +247,22 @@ class _CanvasViewState extends State<CanvasView> {
   }
 
   /// 右键菜单：有选中 = 编辑/删除；空白处 = 分组创建各类功能块（2026-12-03）。
-  /// 落点用右键的世界坐标——二维画布的创建必须回答"建在哪"。
-  void _showContextMenu(BuildContext context, Offset position) {
+  /// 落点用右键的**画布局部坐标**——`globalPosition` 含侧栏/标题栏偏移，
+  /// 直接喂 screenToWorld 会错位（且随缩放放大）。
+  void _showContextMenu(
+    BuildContext context, {
+    required Offset globalPosition,
+    required Offset localPosition,
+  }) {
     final CanvasController controller = widget.controller;
     final RenderBox overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox;
-    final Offset world = controller.camera.screenToWorld(position);
+    final Offset world = controller.camera.screenToWorld(localPosition);
     unawaited(
       showMenu<_CanvasMenuAction>(
         context: context,
         position: RelativeRect.fromRect(
-          Rect.fromPoints(position, position),
+          Rect.fromPoints(globalPosition, globalPosition),
           Offset.zero & overlay.size,
         ),
         items: <PopupMenuEntry<_CanvasMenuAction>>[
