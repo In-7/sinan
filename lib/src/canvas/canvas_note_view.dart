@@ -4,6 +4,7 @@ import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../ai/llm_client.dart';
@@ -172,7 +173,12 @@ class _CanvasNoteViewState extends ConsumerState<CanvasNoteView>
     _store.syncCanvasCardTexts(widget.noteId);
     final String raw = _loadContent();
     // 空内容 = 新画布：照常允许后续保存。
-    if (raw.trim().isEmpty) return CanvasController(generator: _generator);
+    if (raw.trim().isEmpty) {
+      return CanvasController(
+        generator: _generator,
+        newBlockId: _newBlockId,
+      );
+    }
 
     final Map<String, dynamic>? json = _tryDecode(raw);
     if (json == null) {
@@ -180,21 +186,31 @@ class _CanvasNoteViewState extends ConsumerState<CanvasNoteView>
       // 退回空画布只为"能打开"，**但要冻结保存**，否则空画布会覆盖原文。
       _loadFailed = true;
       debugPrint('画布内容无法识别为 JSON，已冻结自动保存以保护原文（${raw.length} 字符）');
-      return CanvasController(generator: _generator);
+      return CanvasController(
+        generator: _generator,
+        newBlockId: _newBlockId,
+      );
     }
     try {
       return CanvasController.fromJson(
         json,
         media: _media,
         generator: _generator,
+        newBlockId: _newBlockId,
       );
     } on Object catch (e) {
       // 反序列化失败（旧格式 / 脏数据）不该让整页崩：退回空画布 + 冻结保存。
       _loadFailed = true;
       debugPrint('画布反序列化失败，已冻结自动保存以保护原文: $e');
-      return CanvasController(generator: _generator);
+      return CanvasController(
+        generator: _generator,
+        newBlockId: _newBlockId,
+      );
     }
   }
+
+  static const Uuid _uuid = Uuid();
+  static String _newBlockId() => _uuid.v4();
 
   String _loadContent() {
     final String? content = _store.noteById(widget.noteId)?.content;

@@ -42,6 +42,18 @@ Rect _unionBounds(List<CanvasItem> items) {
   return result;
 }
 
+/// 可插入的画布块类型（右键创建菜单 / 命令面板 / 快捷键共用）。
+///
+/// 2026-12-03 定：画布是无限输入图，节点是各类功能块，文本只是其一。
+/// `aiImage` 不经这里（走选区生成），故不列入。
+enum CanvasInsertKind {
+  card,
+  image,
+  shape,
+  mindMap,
+  group,
+}
+
 /// 当前工具。
 enum CanvasTool {
   /// 框选（选中后可整体删除 / 后续移动）。
@@ -69,8 +81,16 @@ class CanvasController extends ChangeNotifier {
     CanvasCamera? camera,
     CanvasDocument? document,
     this.generator = const LocalStubGenerator(),
+    String Function()? newBlockId,
   }) : camera = camera ?? CanvasCamera(),
-       document = document ?? CanvasDocument();
+       document = document ?? CanvasDocument(),
+       newBlockId = newBlockId ?? _defaultBlockId;
+
+  /// 新建卡片.txt 时用的 blockId 发生器。内核不依赖 uuid（架构白名单只放行
+  /// dart:/flutter/），由宿主注入 `Uuid().v4`；默认实现仅供纯逻辑测试用。
+  final String Function() newBlockId;
+  static int _blockIdSeq = 0;
+  static String _defaultBlockId() => 'block-local-${++_blockIdSeq}';
 
   final CanvasCamera camera;
   final CanvasDocument document;
@@ -671,6 +691,50 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 统一插入入口：右键创建菜单 / 命令面板 / 快捷键都走这里，保证落点、
+  /// 尺寸、选中、撤销口径一致（2026-12-03）。
+  ///
+  /// [worldPosition] 为空时落在视口中心；传入时用调用方给的世界坐标（右键
+  /// 落点）。尺寸一律取 [CanvasInsertDefaults] 的固定世界值，与缩放无关。
+  /// 图片是**占位框**（`src=''`）——文件拾取由宿主随后调 `onInsertImage`。
+  CanvasItem insertBlock(
+    CanvasInsertKind kind, {
+    Offset? worldPosition,
+  }) {
+    final Offset center = worldPosition ??
+        camera.screenToWorld(viewport.center(Offset.zero));
+    Rect boxFor(Size size) => Rect.fromCenter(
+      center: center,
+      width: size.width,
+      height: size.height,
+    );
+    final CanvasItem item = switch (kind) {
+      CanvasInsertKind.card => CardItem(
+        rect: boxFor(CanvasInsertDefaults.card),
+        blockId: newBlockId(),
+      ),
+      CanvasInsertKind.image => ImageItem(
+        rect: boxFor(const Size.square(CanvasInsertDefaults.imageLongEdge)),
+      ),
+      CanvasInsertKind.shape => ShapeItem(
+        rect: boxFor(CanvasInsertDefaults.shapeClick),
+        kind: _shapeKind,
+        color: const Color(0xFF161513),
+      ),
+      CanvasInsertKind.mindMap => newMindMapItem(
+        rect: boxFor(CanvasInsertDefaults.mindMap),
+      ),
+      CanvasInsertKind.group => CanvasGroupItem(
+        rect: boxFor(CanvasInsertDefaults.shapeClick),
+      ),
+    };
+    document.addItem(item); // 进撤销栈，绝不直接改 _items。
+    setTool(CanvasTool.select);
+    selectItems(<CanvasItem>[item]);
+    notifyListeners();
+    return item;
+  }
+
   /// 删除当前选中（item + 连线，框选 → Delete）。
   void deleteSelection() {
     if (!hasSelection) return;
@@ -845,6 +909,9 @@ class CanvasController extends ChangeNotifier {
   // ───────────────────────── 输入流水线 ─────────────────────────
 
   void onPointerDown(PointerDownEvent event) {
+    // 右键交给 GestureDetector 的 context menu，不进平移流水线——否则
+    // 默认 pan 工具下右键会写 _panPointer 且没有配对 up，永久泄漏。
+    if (event.buttons & kSecondaryMouseButton != 0) return;
 
     // 中键 / 空格 / 抓手工具 ⇒ 平移，优先级最高（不与绘制冲突）。
     final bool wantsPan =
@@ -1073,6 +1140,20 @@ class CanvasController extends ChangeNotifier {
       _panPointer = null;
       _panLast = null;
     }
+  }
+
+  /// 对当前单选的 item 进编辑（右键菜单「编辑」用）。与"再点一次进编辑"
+  /// 同口径：卡片进文本编辑，导图命中中心才算（点空白不选节点）。
+  void beginEditOfSelection() {
+    if (_selectedItems.length != 1) return;
+    final CanvasItem item = _selectedItems.single;
+    if (item is CardItem) {
+      beginEdit(item.id);
+    } else if (item is MindMapItem) {
+      final MindNode? node = item.nodeAt(item.rect.center);
+      if (node != null) beginMindNodeEdit(item.id, node.id);
+    }
+    notifyListeners();
   }
 
   /// 点击（按下未移动）：Shift 加/减选；否则选中该 item，再点已选中的则进编辑。
@@ -1508,6 +1589,7 @@ class CanvasController extends ChangeNotifier {
     Map<String, dynamic> j, {
     MediaResolver? media,
     AiGenerator? generator,
+    String Function()? newBlockId,
   }) => CanvasController(
     camera: CanvasCamera.fromJson(j['camera'] as Map<String, dynamic>),
     document: CanvasDocument.fromJson(
@@ -1515,6 +1597,7 @@ class CanvasController extends ChangeNotifier {
       media: media,
     ),
     generator: generator ?? const LocalStubGenerator(),
+    newBlockId: newBlockId,
   );
 
   /// 公开封装 [notifyListeners]，供视图层（如图片懒加载完成）在外部触发重绘

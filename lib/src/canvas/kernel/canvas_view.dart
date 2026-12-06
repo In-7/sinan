@@ -71,6 +71,22 @@ class CanvasView extends StatefulWidget {
   State<CanvasView> createState() => _CanvasViewState();
 }
 
+/// 右键菜单动作：删除 / 编辑 / 插入某类块。
+sealed class _CanvasMenuAction {
+  const _CanvasMenuAction._();
+}
+
+final class _CanvasMenuDelete extends _CanvasMenuAction {
+  const _CanvasMenuDelete() : super._();
+}
+final class _CanvasMenuEdit extends _CanvasMenuAction {
+  const _CanvasMenuEdit() : super._();
+}
+final class _CanvasMenuInsert extends _CanvasMenuAction {
+  const _CanvasMenuInsert(this.kind) : super._();
+  final CanvasInsertKind kind;
+}
+
 class _CanvasViewState extends State<CanvasView> {
   @override
   Widget build(BuildContext context) {
@@ -226,32 +242,77 @@ class _CanvasViewState extends State<CanvasView> {
     );
   }
 
+  /// 右键菜单：有选中 = 编辑/删除；空白处 = 分组创建各类功能块（2026-12-03）。
+  /// 落点用右键的世界坐标——二维画布的创建必须回答"建在哪"。
   void _showContextMenu(BuildContext context, Offset position) {
     final CanvasController controller = widget.controller;
-    final RenderBox overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox;
+    final Offset world = controller.camera.screenToWorld(position);
     unawaited(
-      showMenu<void>(
+      showMenu<_CanvasMenuAction>(
         context: context,
         position: RelativeRect.fromRect(
           Rect.fromPoints(position, position),
           Offset.zero & overlay.size,
         ),
-        items: [
-          if (controller.hasSelection)
-            PopupMenuItem<void>(
-              onTap: controller.deleteSelection,
-              child: const Row(
-                children: [
-                  Icon(Icons.delete_outline, size: 18),
-                  SizedBox(width: 8),
-                  Text('删除'),
-                ],
-              ),
+        items: <PopupMenuEntry<_CanvasMenuAction>>[
+          if (controller.hasSelection) ...<PopupMenuEntry<_CanvasMenuAction>>[
+            const PopupMenuItem<_CanvasMenuAction>(
+              value: _CanvasMenuEdit(),
+              child: Row(children: [
+                Icon(Icons.edit_outlined, size: 18),
+                SizedBox(width: 8),
+                Text('编辑'),
+              ]),
             ),
+            const PopupMenuItem<_CanvasMenuAction>(
+              value: _CanvasMenuDelete(),
+              child: Row(children: [
+                Icon(Icons.delete_outline, size: 18),
+                SizedBox(width: 8),
+                Text('删除'),
+              ]),
+            ),
+            const PopupMenuDivider(),
+          ],
+          const PopupMenuItem<_CanvasMenuAction>(
+            enabled: false,
+            child: Text('新建', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          _insertItem(Icons.sticky_note_2_outlined, '卡片', CanvasInsertKind.card),
+          _insertItem(Icons.image_outlined, '图片', CanvasInsertKind.image),
+          _insertItem(Icons.crop_square_outlined, '形状', CanvasInsertKind.shape),
+          const PopupMenuDivider(),
+          _insertItem(Icons.account_tree_outlined, '思维导图', CanvasInsertKind.mindMap),
+          _insertItem(Icons.dashboard_outlined, '分组框', CanvasInsertKind.group),
         ],
-      ),
+      ).then((_CanvasMenuAction? action) {
+        if (action == null || !mounted) return;
+        switch (action) {
+          case _CanvasMenuDelete():
+            controller.deleteSelection();
+          case _CanvasMenuEdit():
+            controller.beginEditOfSelection();
+          case _CanvasMenuInsert(:final CanvasInsertKind kind):
+            controller.insertBlock(kind, worldPosition: world);
+        }
+      }),
     );
   }
+
+  static PopupMenuItem<_CanvasMenuAction> _insertItem(
+    IconData icon,
+    String label,
+    CanvasInsertKind kind,
+  ) => PopupMenuItem<_CanvasMenuAction>(
+    value: _CanvasMenuInsert(kind),
+    child: Row(children: [
+      Icon(icon, size: 18),
+      const SizedBox(width: 8),
+      Text(label),
+    ]),
+  );
 
   MouseCursor _cursorOf(CanvasController controller) =>
       switch (controller.tool) {
