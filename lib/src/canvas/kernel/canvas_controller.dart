@@ -659,6 +659,10 @@ class CanvasController extends ChangeNotifier {
     if (old == null || old.startShape == shape) return;
     final CanvasEdge next = CanvasEdge(
       id: old.id,
+      // 2026-12-03：itemId 端点（形状/图片/导图）必须一起带上，否则非卡片
+      // 边改一次形状就降级成空 blockId ⇒ 悬空、不画、存储层也丢行。
+      fromItemId: old.fromItemId,
+      toItemId: old.toItemId,
       fromId: old.fromId,
       toId: old.toId,
       fromSide: old.fromSide,
@@ -678,6 +682,8 @@ class CanvasController extends ChangeNotifier {
     if (old == null || old.endShape == shape) return;
     final CanvasEdge next = CanvasEdge(
       id: old.id,
+      fromItemId: old.fromItemId,
+      toItemId: old.toItemId,
       fromId: old.fromId,
       toId: old.toId,
       fromSide: old.fromSide,
@@ -1301,6 +1307,10 @@ class CanvasController extends ChangeNotifier {
       toId: newToBlockId,
       fromSide: isFrom ? side : edge.fromSide,
       toSide: isFrom ? edge.toSide : side,
+      // 2026-12-03：重建别忘形状——否则拖改端点会把用户设的 dot/diamond
+      // 悄悄重置回默认箭头。
+      startShape: edge.startShape,
+      endShape: edge.endShape,
       props: edge.props,
     );
     document.updateEdge(next);

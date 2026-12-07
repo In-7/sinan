@@ -365,7 +365,13 @@ void main() {
       controller.document.addItem(a);
       controller.document.addItem(b);
       controller.document.addItem(c);
-      controller.document.addEdge(CanvasEdge(fromId: 'blk-a', toId: 'blk-b'));
+      controller.document.addEdge(CanvasEdge(
+        fromId: 'blk-a',
+        toId: 'blk-b',
+        fromItemId: a.id,
+        toItemId: b.id,
+        endShape: EdgeEndpointShape.diamond,
+      ));
 
       // 先点中线选中它（按下即抬手，不改端点）。
       final TestPointer p1 = TestPointer(21, ui.PointerDeviceKind.mouse);
@@ -382,9 +388,54 @@ void main() {
 
       expect(controller.document.edges.single.fromId, 'blk-a');
       expect(controller.document.edges.single.toId, 'blk-c');
+      // 2026-12-03：拖改端点不能重置用户设的形状，也不能丢 itemId 端点。
+      expect(controller.document.edges.single.endShape, EdgeEndpointShape.diamond);
+      expect(controller.document.edges.single.fromItemId, a.id);
+      expect(controller.document.edges.single.toItemId, c.id);
       // 拖端点是一次可撤销操作。
       controller.undo();
       expect(controller.document.edges.single.toId, 'blk-b');
+    });
+
+    testWidgets('改端点形状不丢 itemId 端点（2026-12-03 回归）', (tester) async {
+      final CanvasController controller = CanvasController();
+      controller.setTool(CanvasTool.connect);
+      // 非卡片 item 的边只有 itemId、没有 blockId——这是最容易丢的那一类。
+      final ShapeItem a = ShapeItem(
+        id: 'shape-a',
+        rect: const Rect.fromLTWH(0, 0, 100, 60),
+        kind: CanvasShapeKind.rectangle,
+        color: const Color(0xFF000000),
+      );
+      final ShapeItem b = ShapeItem(
+        id: 'shape-b',
+        rect: const Rect.fromLTWH(200, 0, 100, 60),
+        kind: CanvasShapeKind.rectangle,
+        color: const Color(0xFF000000),
+      );
+      controller.document.addItem(a);
+      controller.document.addItem(b);
+      controller.document.addEdge(CanvasEdge(
+        fromItemId: 'shape-a',
+        toItemId: 'shape-b',
+      ));
+
+      // 点中线选中（中点 (150,30)），再改终点形状。
+      final TestPointer p = TestPointer(31, ui.PointerDeviceKind.mouse);
+      controller.onPointerDown(p.down(const Offset(150, 30)));
+      controller.onPointerUp(p.up());
+      expect(controller.selectedEdge, isNotNull);
+
+      controller.setSelectedEdgeEndShape(EdgeEndpointShape.dot);
+
+      final CanvasEdge after = controller.document.edges.single;
+      expect(after.endShape, EdgeEndpointShape.dot);
+      expect(after.fromItemId, 'shape-a', reason: '改形状不能丢起点 itemId');
+      expect(after.toItemId, 'shape-b', reason: '改形状不能丢终点 itemId');
+      // 边仍然挂在两个 item 上（悬空边不画 = 数据实际损坏）。
+      expect(controller.document.edgesIn(const Rect.fromLTWH(-10, -10, 320, 80)),
+          hasLength(1));
+      controller.dispose();
     });
   });
 }
