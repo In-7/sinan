@@ -135,3 +135,15 @@ bulleted / numbered / todo / quote / heading / table / divider / image / text / 
 ffi 写 UTF-8 字节**再读回（PowerShell 5.1 的 `Set-Clipboard -AsHtml` 按 ANSI
 写，读回来是乱码，会误判成自己的解码 bug；`[Clipboard]::SetData` 是延迟渲染，
 进程退出后数据就没了）。
+
+## 5. AI 写 Flutter 时踩过的坑（2026-12-03）
+
+完整的纪律清单见 `SKILL.md` §5.1，这里只留症状索引：
+
+1. **注释比代码慢**：滚轮注释写"平移"、实现是"缩放"；store 注释写"校验未实现"、实际已做。照注释改 = 把对的改错。
+2. **globalPosition 当局部坐标用**：右键建块落在偏 (280,60) 的位置、不同缩放偏得不同。正解：弹窗定位用 global，落点用 local。闸门 `test/canvas/canvas_context_menu_test.dart` 必须带父布局偏移。
+3. **在生命周期里写 provider**：`initState`/`dispose` 里 `ref.read(p.notifier).state = x` 抛 "Tried to modify a provider while the widget tree was building"，12 个 widget 测试同时崩。正解：帧末 + mounted 守卫，或像当前画布 controller 那样用"现取 + identical 守卫"的单一活文档模式（对标 tldraw/Obsidian，不套 IDE 的多文档 family）。
+4. **Riverpod 3 没有 StateProvider**（移进 legacy），用显式 NotifierProvider。
+5. **误把 IDE 模型套到画布**：`family.autoDispose` 是 VS Code 多编辑器场景的正解，对单窗口画布是负收益；Figma `currentPage` / tldraw context 注入 / Obsidian `getActiveViewOfType` 才是画布类标杆。
+6. **字符串删测试块**：被内部 `});` 截断误删几百行；用括号深度计数，删完立刻 analyze。
+7. **假想性能瓶颈**：item 空间索引（实测 3000 item 扫描仅 93μs）、块高懒预测（300 块≈7ms）都为假想大文档提前重构过——先 profile。画布模型刻意可变，改不可变每帧造对象更慢。

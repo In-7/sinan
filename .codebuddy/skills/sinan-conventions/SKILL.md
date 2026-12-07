@@ -3,7 +3,7 @@ name: sinan-conventions
 description: "sinan 桌面笔记应用的开发约定与代码地图。当在本仓库新增或修改功能、挑选或引入依赖、触及窗口与材质、落盘与数据层、编辑器（vendored appflowy/quill）、画布内核、系统能力与跨平台接入（Windows/macOS 双平台、剪贴板/对话框/通知等原生能力），或打算自研一个官方可能已有的能力时使用。"
 description_zh: sinan 仓库开发约定：官方优先的取源顺序、代码地图、双平台分层、已踩过的坑
 description_en: sinan repo conventions: official-first sourcing, code map, cross-platform layering, verified pitfalls
-version: 1.0.0
+version: 1.1.0
 allowed-tools: Read,Write,Bash
 ---
 
@@ -68,6 +68,50 @@ allowed-tools: Read,Write,Bash
 - 改完必须跑全量：`flutter test` 与 `flutter analyze --fatal-infos --fatal-warnings`（与 CI 同参数）。
 - 行为改动要配**能变红**的回归测试：写完先自问"把修复改回去，这个断言会不会照样通过"。
 - 视觉色值、时序（悬停延迟）、**真实窗口关闭**这类无法单测的，明确说出来，并给用户"手点 2 分钟"的验收清单，不要含糊过去。
+
+## 5.1 AI 写 Flutter 时的坑与性能（2026-12-03 补）
+
+> 这一节专记**AI 容易犯、单测又能全绿**的错。人写也会中招，但 AI 尤其倾向"照注释/照模式猜"。
+
+### 5.1.1 先核对代码事实，别信注释、文档、记忆
+
+- **注释比代码慢**：本轮实测 `canvas_controller.dart` 的滚轮注释还写"直接滚轮=平移"，实现早已是"滚轮缩放"（2026-11-22 定稿）；`canvas_store.dart` 开头还写"校验/切读未实现"，实际第 1–4 步全做完。照注释改 = 把对的改成错的。
+- **调研结论要标"事实 / 判断"**：官方 API 形态是事实；"某产品大概这么做"是判断。本轮把 IDE 的 `family.autoDispose` 推荐给单窗口画布应用就是套错了模型——画布类是"一个窗口一副画布"假设（Figma `currentPage` / tldraw context 注入 / Obsidian `getActiveViewOfType`），做法比 IDE 简单。
+- **先 grep 调用点，再改签名**：`moveBlockToCanvas` 只有定义和测试、零生产调用，这种"看起来该有功能其实没入口"必须先查证。
+
+### 5.1.2 坐标：全局 ≠ 局部
+
+- `TapDownDetails.globalPosition` / `details.globalPosition` 是**窗口坐标**（含侧栏、标题栏偏移）；`PointerEvent.localPosition` / `details.localPosition` 是**命中 widget 的局部坐标**。
+- 相机换算 `camera.screenToWorld` 只吃局部坐标。混用会错位，且偏移被 `/scale` 放大 ⇒ 不同缩放下"位置不固定"。本轮实测：右键建块落在偏 (280,60) 的位置，缩放一变偏得更多。
+- 正解：`showMenu` 的定位用 global，建块的落点用 local，两条路分开。闸门：`canvas_context_menu_test.dart` 把 widget 塞进有偏移的 `Stack` 才测得出。
+
+### 5.1.3 Riverpod：生命周期里写 provider 会炸
+
+- `initState` / `dispose` / `build` 里 `ref.read(p.notifier).state = x` ⇒ `Tried to modify a provider while the widget tree was building`（flutter_riverpod 的 debug 全局护栏，release 不抛但 UI 会不一致）。
+- 正解照抄已验证范式：帧末 `addPostFrameCallback` + `mounted` 守卫（见 `canvas_note_view.dart:149-161` 与 `test/canvas/canvas_open_backfill_test.dart`）。
+- **Riverpod 3 没有 `StateProvider`**（移进 legacy），用显式 `NotifierProvider`。
+- 但"当前活跃 controller"别硬塞 provider：`CanvasNoteView` 在 initState/dispose 登记，本轮实测 12 个 widget 测试直接崩。画布类是单窗口单一活文档假设，用 `registerCurrentCanvasController` + `identical` 守卫的现取模式就够（对标 tldraw/Obsidian）。
+
+### 5.1.4 Widget 测试：搭台要像真机
+
+- 测坐标/菜单必须有**父布局偏移**（侧栏 280 + 标题栏 60），否则 global/local 混用测不出来。
+- `HardwareKeyboard.instance` 需要 binding：`TestWidgetsFlutterBinding.ensureInitialized()`；纯逻辑测试里给 controller 注入 `shiftPressedForTesting`，别让内核依赖全局单例。
+- `pumpAndSettle()` 不推进假时钟的 200ms 定时收起 ⇒ 要 `pump(250ms)`。
+- 视觉/时序/真实窗口关闭无法单测 ⇒ 给用户"手点 2 分钟"验收清单，别拿全绿当已验证。
+
+### 5.1.5 性能：别在热路径里制造对象 / 别重算可缓存的东西
+
+- `onPointerMove` 每帧调用：里面新建 `Set`、`Iterable.toList()`、`Rect.fromPoints` 都算成本；能提到手势起点算一次就别每帧算。
+- `notifyListeners()` 每次都让 `ListenableBuilder` 整棵子树 rebuild（本项目 `CanvasView` 没传 `child`）；拖动期间 `itemsIn` + `edgesIn` 每帧重跑，若再加 `SnapEngine.snapMove` 的 9×N 比较，容易成热点。**先 profile 再优化**——docs 已实测 3000 item 扫描仅 93μs，item 空间索引/瓦片在当前规模是负收益。
+- 画布模型**刻意可变**（命令持快照）；改成不可变会每帧造对象、更慢——这是已记录的豁免，别"顺手现代化"。
+- `TextPainter` 干跑块高是首帧热点，但 300 块≈7ms、占冷启动 <2%，所以懒预测延后到"几千块且实测慢"才启用（见全局记忆的 editor_lazy_height_plan）。别为假想的大文档提前重构。
+- 音频/FFI/剪贴板等系统资源：独占锁重试、释放必检、`Isolate.run` 放后台（见 §7.2），别在 UI isolate 里等。
+
+### 5.1.6 改动方式：先小步跑通，别一次删几百行
+
+- 用字符串 find 删 Dart test 块会被内部 `});` 截断 ⇒ 误删后续几百行。用括号深度计数，或直接按已知连续行号删，**删完立刻 analyze**。
+- 每阶段跑全量 `flutter test` + `flutter analyze --fatal-infos --fatal-warnings`；本轮 1408→1410→1414→1415 每次都是全量绿才提交。
+- 新入口/新命令要先看元测试闸门（如 `command_meta_test.dart` 的 id 唯一、键位不冲突、汉字拼音表覆盖），否则"功能对但测试红"。
 
 ## 6. 注释与文档风格
 
