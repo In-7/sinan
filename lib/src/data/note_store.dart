@@ -1128,11 +1128,14 @@ class NoteStore {
 
   // ── 反链：谁引用了我 ────────────────────────────────────────────────
   //
-  // 引用边只有两类，且都指向**块**（见 `domain/backlink.dart`）：
+  // 引用边只有三类，且都指向**块**（见 `domain/backlink.dart`）：
   // ① 文档里的 `ref` 块（`props_json.ref_type/ref_id`）；
-  // ② 画布上的卡片（`canvas_items.block_id`）。
-  // 于是"谁引用了这篇笔记" = 「ref 块指向本笔记」∪「ref 块指向本笔记的块」
-  //   ∪「画布卡片指向本笔记的块」—— 两条 SQL 就够，不需要链接表。
+  // ② 画布上的卡片（`canvas_items.block_id`）；
+  // ③ 画布上的连线（`canvas_edges.from/to`，2026-12-03）—— Heptabase 式
+  //    "连线写回卡片"，to 端属于本笔记时 from 端那块画布就是引用方。
+  // 于是"谁引用了这篇笔记" = 三类查询的并集，不需要链接表。
+  // ⚠️ ③ 只覆盖卡片边（from/to 是 blockId）；形状/图片/导图之间的边目前
+  //    不进影子表（见 canvas_store._edgeRowOf），故不会出现在反链里。
 
   /// `ref` 块在 `blocks.type` 里的值（与编辑器的 `RefBlockKeys.type` 对齐）。
   ///
@@ -1196,13 +1199,33 @@ class NoteStore {
       <Object?>['card', noteId],
     );
 
+    // ③ 画布连线：to 端块属于本笔记 ⇒ from 端所在的画布笔记引用了我。
+    // 上下文用关系标签（阶段 1 写进 props_json.label）——比块文本更说清
+    // "怎么引用的"（导致 / 支撑 / 反驳）。
+    final ResultSet edges = db.select(
+      'SELECT e.note_id AS source_note, n.kind AS source_kind, '
+      '       n.title AS source_title, e.from_id AS via_block, '
+      '       json_extract(e.props_json, ?) AS label, '
+      // 没标签时回落 from 块自己的文本（与画布卡片同口径）。
+      '       (SELECT bt.props_json FROM blocks bt WHERE bt.id = e.from_id) AS ctx '
+      'FROM canvas_edges e JOIN notes n ON n.id = e.note_id '
+      'WHERE e.to_id IN (SELECT id FROM blocks WHERE note_id = ?) '
+      'ORDER BY n.revised_at DESC',
+      <Object?>['\$.label', noteId],
+    );
+
     final Set<String> seen = <String>{};
     final List<Backlink> out = <Backlink>[];
-    void add(Row r, {required bool canvasCard}) {
+    void add(
+      Row r, {
+      required bool canvasCard,
+      bool canvasEdge = false,
+      String? contextOverride,
+    }) {
       final String source = r['source_note'] as String;
       final String via = r['via_block'] as String;
       // 同一处引用只列一次（同笔记 + 同承载块 + 同来源类型）。
-      if (!seen.add('$source|$via|$canvasCard')) return;
+      if (!seen.add('$source|$via|$canvasCard|$canvasEdge')) return;
       out.add(
         Backlink(
           sourceNoteId: source,
@@ -1210,7 +1233,8 @@ class NoteStore {
           sourceKind: NoteKind.fromName(r['source_kind'] as String),
           viaBlockId: via,
           viaCanvasCard: canvasCard,
-          context: _contextOf(r['ctx'] as String?),
+          viaCanvasEdge: canvasEdge,
+          context: contextOverride ?? _contextOf(r['ctx'] as String?),
         ),
       );
     }
@@ -1220,6 +1244,16 @@ class NoteStore {
     }
     for (final Row r in cards) {
       add(r, canvasCard: true);
+    }
+    for (final Row r in edges) {
+      final String label = (r['label'] as String?) ?? '';
+      // 没写标签就回落 from 块的文本（与画布卡片同口径）——至少有内容可看。
+      add(
+        r,
+        canvasCard: false,
+        canvasEdge: true,
+        contextOverride: label.isNotEmpty ? label : null,
+      );
     }
     return out;
   }

@@ -54,12 +54,14 @@ void main() {
   String canvasJson({
     Map<String, Object?> items = const <String, Object?>{},
     List<String> order = const <String>[],
+    Map<String, Object?> edges = const <String, Object?>{},
   }) => jsonEncode(<String, Object?>{
     'camera': <String, Object?>{},
     'document': <String, Object?>{
       'items': items,
       'itemOrder': order,
       'strokes': <String, Object?>{},
+      if (edges.isNotEmpty) 'edges': edges,
     },
   });
 
@@ -134,6 +136,43 @@ void main() {
     expect(links.single.sourceKind, NoteKind.canvas);
     expect(links.single.viaCanvasCard, isTrue);
     expect(links.single.viaBlockId, 't1');
+  });
+
+  test('画布连线 from→to（to 属于本笔记）⇒ 列一条画布连线反链（2026-12-03）', () {
+    final Note target = store.create(
+      title: '目标',
+      content: v2(<Map<String, Object?>>[
+        block('t1', 'paragraph', data: <String, Object?>{'text': '目标正文'}),
+      ]),
+    );
+    // 画布上的 from 卡片：它指向的块 fb 属于这张画布自己。
+    final Note canvas = store.create(
+      kind: NoteKind.canvas,
+      title: '一张画布',
+      content: canvasJson(
+        items: <String, Object?>{
+          'item-from': card('item-from', 'fb', '来源正文'),
+        },
+        order: <String>['item-from'],
+        edges: <String, Object?>{
+          'e1': <String, Object?>{
+            'id': 'e1',
+            'fromId': 'fb',
+            'toId': 't1',
+            'props': <String, Object?>{'label': '导致'},
+          },
+        },
+      ),
+    );
+
+    final List<Backlink> links = store.backlinks(target.id);
+    expect(links, hasLength(1));
+    expect(links.single.sourceNoteId, canvas.id);
+    expect(links.single.sourceKind, NoteKind.canvas);
+    expect(links.single.viaCanvasEdge, isTrue);
+    expect(links.single.viaCanvasCard, isFalse);
+    expect(links.single.viaBlockId, 'fb');
+    expect(links.single.context, '导致', reason: '关系标签就是反链上下文');
   });
 
   test('指向**别的**笔记的 ref 块不算我的反链（不误报）', () {

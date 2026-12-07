@@ -150,7 +150,9 @@ class BacklinkPanel extends ConsumerWidget {
                   // 说清"怎么引用的"：画布卡片 / 文档里的引用块 —— 两者的后续
                   // 操作完全不同（前者去画布上找卡片，后者去正文里找那一行）。
                   Text(
-                    b.viaCanvasCard ? '画布卡片' : '引用',
+                    b.viaCanvasEdge
+                        ? '画布连线'
+                        : (b.viaCanvasCard ? '画布卡片' : '引用'),
                     style: Theme.of(context).textTheme.labelMedium
                         ?.copyWith(color: scheme.onSurfaceVariant),
                   ),

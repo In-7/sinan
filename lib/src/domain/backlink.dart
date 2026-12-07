@@ -20,6 +20,7 @@ class Backlink {
     required this.sourceKind,
     required this.viaBlockId,
     required this.viaCanvasCard,
+    this.viaCanvasEdge = false,
     required this.context,
   });
 
@@ -37,8 +38,13 @@ class Backlink {
   /// - 画布侧 = 卡片指向的 `block_id`（不是卡片 id）。
   final String viaBlockId;
 
-  /// 来源是**画布卡片**（false = 文档里的 `ref` 块）。
+  /// 来源是**画布卡片**（false = 文档里的 `ref` 块 / 画布连线）。
   final bool viaCanvasCard;
+
+  /// 来源是**画布连线**（2026-12-03）：一块画布里的边 `from → to`，
+  /// `to` 块属于当前笔记。`viaBlockId` 是 **from 块**（承载这条关系的块），
+  /// `context` 是关系标签（如「导致 / 支撑」）——点进去是找那条边，不是找卡片。
+  final bool viaCanvasEdge;
 
   /// 引用处**附近的文字**（上下文）；取不到时为空串。
   ///
