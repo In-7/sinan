@@ -117,6 +117,16 @@ class CanvasEdge {
   /// 扩展位（与 item 的 `meta` 同思路：渲染逻辑不感知，存样式等）。
   final Map<String, dynamic> props;
 
+  /// 关系标签（2026-12-03）：`props['label']` 的只读快捷方式。
+  ///
+  /// 刻意**不**加独立字段——`props` 已经能往返（内核 JSON 顶层、落库进
+  /// `props_json`），加字段要多改存储契约。标签是「关系语义」的起点：
+  /// 一条边从此可以写「导致 / 支撑 / 反驳」这类文字，而不只是形状。
+  String get label {
+    final Object? raw = props['label'];
+    return raw is String ? raw : '';
+  }
+
   /// ⚠️ 字段与**存储契约**逐项对齐（`data/canvas_store.dart`）：
   /// `fromSide` / `toSide` / `startShape` / `endShape` / `props` 缺省都**不写**
   /// （空值会让"行 ⇄ 原文"的深比较更容易失配）。端点形状与 item 的 `colorSlot`

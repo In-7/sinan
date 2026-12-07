@@ -437,5 +437,48 @@ void main() {
           hasLength(1));
       controller.dispose();
     });
+
+    testWidgets('关系标签写进 props、带端点、可撤销（2026-12-03）', (tester) async {
+      final CanvasController controller = CanvasController();
+      controller.setTool(CanvasTool.connect);
+      final ShapeItem a = ShapeItem(
+        id: 'shape-a',
+        rect: const Rect.fromLTWH(0, 0, 100, 60),
+        kind: CanvasShapeKind.rectangle,
+        color: const Color(0xFF000000),
+      );
+      final ShapeItem b = ShapeItem(
+        id: 'shape-b',
+        rect: const Rect.fromLTWH(200, 0, 100, 60),
+        kind: CanvasShapeKind.rectangle,
+        color: const Color(0xFF000000),
+      );
+      controller.document.addItem(a);
+      controller.document.addItem(b);
+      controller.document.addEdge(CanvasEdge(
+        fromItemId: a.id,
+        toItemId: b.id,
+        endShape: EdgeEndpointShape.diamond,
+      ));
+
+      final TestPointer p = TestPointer(32, ui.PointerDeviceKind.mouse);
+      controller.onPointerDown(p.down(const Offset(150, 30)));
+      controller.onPointerUp(p.up());
+      expect(controller.selectedEdge, isNotNull);
+
+      controller.setSelectedEdgeLabel('导致');
+      CanvasEdge after = controller.document.edges.single;
+      expect(after.label, '导致');
+      expect(after.toJson()['props'], <String, dynamic>{'label': '导致'});
+      // 标签改动不丢端点/形状（阶段 0 的同家族坑）。
+      expect(after.fromItemId, 'shape-a');
+      expect(after.endShape, EdgeEndpointShape.diamond);
+      // 一次撤销回到无标签。
+      controller.undo();
+      after = controller.document.edges.single;
+      expect(after.label, '');
+      expect(after.fromItemId, 'shape-a');
+      controller.dispose();
+    });
   });
 }

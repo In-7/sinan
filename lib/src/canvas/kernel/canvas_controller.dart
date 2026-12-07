@@ -697,6 +697,34 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 设置选中连线的**关系标签**（2026-12-03）：写进 `props['label']`，
+  /// 一次操作 = 一条撤销命令。标签存在 props 里，不新增字段/不占 DB 列。
+  void setSelectedEdgeLabel(String label) {
+    final CanvasEdge? old = _selectedEdge;
+    if (old == null || old.label == label) return;
+    final Map<String, dynamic> props = <String, dynamic>{...old.props};
+    if (label.isEmpty) {
+      props.remove('label');
+    } else {
+      props['label'] = label;
+    }
+    final CanvasEdge next = CanvasEdge(
+      id: old.id,
+      fromItemId: old.fromItemId,
+      toItemId: old.toItemId,
+      fromId: old.fromId,
+      toId: old.toId,
+      fromSide: old.fromSide,
+      toSide: old.toSide,
+      startShape: old.startShape,
+      endShape: old.endShape,
+      props: props,
+    );
+    document.updateEdge(next);
+    _selectedEdge = next;
+    notifyListeners();
+  }
+
   /// 统一插入入口：右键创建菜单 / 命令面板 / 快捷键都走这里，保证落点、
   /// 尺寸、选中、撤销口径一致（2026-12-03）。
   ///

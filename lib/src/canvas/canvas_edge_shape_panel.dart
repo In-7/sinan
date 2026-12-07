@@ -51,6 +51,55 @@ class CanvasEdgeShapeButton extends StatelessWidget {
   }
 }
 
+/// 关系标签输入（2026-12-03）：回车提交，一条撤销命令。
+///
+/// 自己持有 [TextEditingController]——外层 `ListenableBuilder` 每次提交都会
+/// rebuild，若把 controller 建在 build 里，输入到一半就会丢字。
+class _EdgeLabelField extends StatefulWidget {
+  const _EdgeLabelField({required this.initial, required this.onSubmitted});
+
+  final String initial;
+  final void Function(String) onSubmitted;
+
+  @override
+  State<_EdgeLabelField> createState() => _EdgeLabelFieldState();
+}
+
+class _EdgeLabelFieldState extends State<_EdgeLabelField> {
+  late final TextEditingController _text =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Column(
+      mainAxisSize: .min,
+      crossAxisAlignment: .start,
+      children: <Widget>[
+        Text('关系标签', style: theme.textTheme.labelMedium),
+        const SizedBox(height: Tokens.spaceXs),
+        TextField(
+          controller: _text,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: '如：导致 / 支撑 / 反驳（回车保存）',
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(Tokens.radiusSm),
+            ),
+          ),
+          onSubmitted: widget.onSubmitted,
+        ),
+      ],
+    );
+  }
+}
+
 /// 端点形状面板：起点、终点各一行 [SegmentedButton]，四选一。
 ///
 /// 每次选择都走 [CanvasController.setSelectedEdgeStartShape] /
@@ -120,6 +169,11 @@ class CanvasEdgeShapePanel extends StatelessWidget {
               const SizedBox(height: Tokens.spaceSm),
               row('起点', edge.startShape, controller.setSelectedEdgeStartShape),
               row('终点', edge.endShape, controller.setSelectedEdgeEndShape),
+              const SizedBox(height: Tokens.spaceSm),
+              _EdgeLabelField(
+                initial: edge.label,
+                onSubmitted: controller.setSelectedEdgeLabel,
+              ),
               const SizedBox(height: Tokens.spaceXs),
               Text(
                 '默认（起点无、终点箭头）——与旧画布一致；圆点=无向关联，菱形=分类/汇聚',
