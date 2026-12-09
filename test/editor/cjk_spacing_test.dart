@@ -213,6 +213,15 @@ void main() {
   });
 
   group('palt 标点压缩（正文样式）', () {
+    test('全项目底层常量只有 palt，绝不含 halt（2026-12-09）', () {
+      expect(
+        AppTheme.cjkPalt.map((FontFeature f) => f.feature).toList(),
+        <String>['palt'],
+        reason:
+            'palt+halt 同时开 ⇒ 标点宽度变 0（探针实测），只能有 palt',
+      );
+    });
+
     test('body() 带 palt 特性；标题继承同一套', () {
       const EditorTypography typography = EditorTypography(
         fontSize: 17,

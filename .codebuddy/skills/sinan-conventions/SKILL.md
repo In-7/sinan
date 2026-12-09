@@ -92,6 +92,14 @@ allowed-tools: Read,Write,Bash
 - **Riverpod 3 没有 `StateProvider`**（移进 legacy），用显式 `NotifierProvider`。
 - 但"当前活跃 controller"别硬塞 provider：`CanvasNoteView` 在 initState/dispose 登记，本轮实测 12 个 widget 测试直接崩。画布类是单窗口单一活文档假设，用 `registerCurrentCanvasController` + `identical` 守卫的现取模式就够（对标 tldraw/Obsidian）。
 
+### 5.1.3b 中文字体特性：palt/halt 别同时开（2026-12-09 实测）
+
+- Source Han Sans SC VF 的 GPOS 有 `palt` + `halt`，**没有 `chws`**（直接解析 OTF FeatureList 验证）。CSS/Blink 首选的 `chws`（按上下文智能半宽）在本项目字体上不可用。
+- 引擎把 `fontFeatures` 当通用 4 字符 tag 透传 SkParagraph（`paragraph_builder_skia.cc:147-188`），`palt`/`halt` 走同一路径。
+- **探针实测（字号 100）**：`palt` 单独 = `halt` 单独（`。` 100→50、`里。国` 300→250、汉字不变）；**`palt+halt` 同时开 ⇒ 标点宽度变 0**（`。`=0、`里。国` 300→200）。所以全应用统一用 `palt`，**永远不要再加 `halt`**。
+- 中文标点排版的边界要分开看：**字→标点**不折叠（GB/T 15834 规定标点占 1em、居左下；`text-spacing-trim` 也只折叠标点→标点）；**标点→标点**才挤压，且相同标点连排不叠加 letterSpacing（否则 `-0.1em` 线性累积挤成点线，见补丁 21 修正）。
+- `applyCjkTextSpacing` 是 **TextSpan 专用**，画布 `ui.ParagraphBuilder` / 普通 `Text` / `TextField` 都调不到；别指望它自动覆盖全应用。
+
 ### 5.1.4 Widget 测试：搭台要像真机
 
 - 测坐标/菜单必须有**父布局偏移**（侧栏 280 + 标题栏 60），否则 global/local 混用测不出来。

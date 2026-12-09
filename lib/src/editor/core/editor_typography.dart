@@ -332,7 +332,7 @@ class EditorTypography {
       // `。「」` 100px → 50px，汉字不受影响）。⚠️ 影响字形步进 ⇒ 折行
       // 位置跟着变，`BlockHeightPredictor` 与渲染共用本样式才对得上。
       // 静态近似（全开/全关），不是排版引擎那种行尾临界动态挤压。
-      fontFeatures: const <FontFeature>[FontFeature.enable('palt')],
+      fontFeatures: AppTheme.cjkPalt,
       leadingDistribution: TextLeadingDistribution.even,
     );
   }

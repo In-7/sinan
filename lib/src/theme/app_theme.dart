@@ -1078,6 +1078,20 @@ class AppTheme {
   /// 界面 + 正文同一套字形，全平台观感一致；缺字走 [cjkFontFallback] 兜底。
   static const String editorFont = _fontSourceHanVF;
 
+  /// **全项目中文标点排版的底层开关**（2026-12-09 定）：`palt` 把全角标点
+  /// 从 1em 压到约半宽（思源黑体 VF 的 GPOS 特性），GB/T 15834 标点占位与
+  /// CLREQ 推荐间距的字体内建基础。
+  ///
+  /// ⚠️ **永远不要再加 `halt`**：本机字体同时带 palt/halt，探针实测两者
+  /// 单独用等价（`。` 100→50px），但同时开 ⇒ 标点宽度变 0（双重压缩）。
+  /// 字体无 `chws`，所以 CSS/Blink 那套上下文半宽在此不可用。
+  ///
+  /// 用 `const` 列表 + 各处 `.toList()`（FontFeature 列表在 TextStyle 里
+  /// 只读，共享常量即可，无需复制）。
+  static const List<FontFeature> cjkPalt = <FontFeature>[
+    FontFeature.enable('palt'),
+  ];
+
   /// **可变字体的字重轴**（显式覆盖用，见下）。
   ///
   /// ## 3.47 的真实行为（2026-10-25 实测 + 引擎源码更正）

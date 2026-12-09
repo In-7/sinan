@@ -147,3 +147,4 @@ ffi 写 UTF-8 字节**再读回（PowerShell 5.1 的 `Set-Clipboard -AsHtml` 按
 5. **误把 IDE 模型套到画布**：`family.autoDispose` 是 VS Code 多编辑器场景的正解，对单窗口画布是负收益；Figma `currentPage` / tldraw context 注入 / Obsidian `getActiveViewOfType` 才是画布类标杆。
 6. **字符串删测试块**：被内部 `});` 截断误删几百行；用括号深度计数，删完立刻 analyze。
 7. **假想性能瓶颈**：item 空间索引（实测 3000 item 扫描仅 93μs）、块高懒预测（300 块≈7ms）都为假想大文档提前重构过——先 profile。画布模型刻意可变，改不可变每帧造对象更慢。
+8. **palt+halt 同时开**：思源黑体 VF 两者都带，但同时开标点宽度变 0（字号 100 下 `。` 从 100→0）。全应用只用 `palt`。另：相同标点连排别叠加 0.1em 互挤（累积挤成点线），字→标点边界不折叠。详见 SKILL.md §5.1.3b。

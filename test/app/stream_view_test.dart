@@ -91,6 +91,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('灵感卡正文启用 palt 标点压缩（2026-12-09 底层统一）',
+      (WidgetTester tester) async {
+    seed('palt', '想法「一」。', DateTime.now());
+    await pumpView(tester);
+
+    final Text text = tester.widget<Text>(find.text('想法「一」。'));
+    expect(
+      text.style?.fontFeatures?.map((FontFeature f) => f.feature),
+      contains('palt'),
+      reason: '灵感卡正文与编辑器共用 AppTheme.cjkPalt 底层',
+    );
+  });
+
   testWidgets('纯内容：无日期组标、无时间，永不进编辑态', (WidgetTester tester) async {
     // 2026-11-27 用户定：灵感只读，时间 / 更多不再出现；排序仍按 createdAt 倒序。
     final DateTime now = DateTime.now();

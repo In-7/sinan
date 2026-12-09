@@ -1111,6 +1111,7 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
               style: theme.textTheme.bodyLarge?.copyWith(
                 height: 1.7,
                 color: Bauhaus.ink(theme.brightness),
+                fontFeatures: AppTheme.cjkPalt,
               ),
               cursorColor: scheme.primary,
               decoration: InputDecoration(
@@ -1118,6 +1119,7 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
                 hintStyle: theme.textTheme.bodyLarge?.copyWith(
                   height: 1.7,
                   color: Bauhaus.inkMuted(theme.brightness),
+                  fontFeatures: AppTheme.cjkPalt,
                 ),
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
@@ -1489,6 +1491,9 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                                           ?.copyWith(
                                             color: Bauhaus.inkMuted(brightness),
                                             height: 1.6,
+                                            // 与编辑器同底层（AppTheme.cjkPalt）：
+                                            // 全角标点半宽化，避免卡片正文"洞"过多。
+                                            fontFeatures: AppTheme.cjkPalt,
                                           ),
                                     ),
                                   ),
@@ -1528,6 +1533,7 @@ class _StreamCardState extends ConsumerState<_StreamCard> {
                                                 ? Bauhaus.inkMuted(brightness)
                                                 : Bauhaus.ink(brightness),
                                             height: 1.6,
+                                            fontFeatures: AppTheme.cjkPalt,
                                           ),
                                     ),
                                   ),
