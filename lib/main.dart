@@ -313,18 +313,18 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
         Locale('zh', 'TW'),
         Locale('en'),
       ],
-      // 桥接层（接 flutter_quill 的关键）：
+      // 桥接层（接 **vendored appflowy_editor** 的关键）：
       //
       // material_ui 与官方 package:flutter/material.dart 是「同名不同型」的
       // 两套类型系统（MaterialLocalizations/ThemeData 各有一份）。
-      // flutter_quill 直接 import 官方 material，其 showDialog 硬校验
-      // **官方的** MaterialLocalizations 类型——本应用只加载了 material_ui
-      // 的同名类型，类型查不到就抛 No MaterialLocalizations found。
+      // vendored appflowy 的 174 个 lib 文件仍 import 官方 material，其
+      // TextField 找**官方** Material 祖先、EditableText 快捷键找**框架**
+      // Actions；本应用只加载 material_ui 的同名类型就接不住。
       // 桥做两件事：
       //   ① 用官方 flutter_localizations 委托再覆盖一层本地化；
-      //   ② 把 material_ui 主题映射为官方 ThemeData，quill 组件随之换肤。
-      // 桥已标记 deprecated（material_ui 未来版本会移除），当前无替代，
-      // 移除前提是 quill 生态适配 material_ui——遥遥无期。
+      //   ② 把 material_ui 主题映射为官方 ThemeData，appflowy 随之换肤。
+      // 桥已标记 deprecated，但 material_ui 1.11.1 仍在；当前无替代，
+      // 移除前提是 appflowy 迁移到 material_ui——见下方 369 行更正说明。
       builder: (BuildContext context, Widget? child) {
         // **窗口底 = 纯色**（§5.6；2026-09-22 定案）。它由**平台窗口**铺
         // （[WindowService.applyWindowBackground]），不在 Flutter 侧自绘 ⇒ 免掉
@@ -366,13 +366,15 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
           ),
         );
       },
-      // 官方的 MaterialUiCompatibilityBridge 是过渡期工具（已标记
-      // deprecated，material_ui 未来版本会移除）：flutter_quill 仍
-      // import 旧 package:flutter/material.dart，桥不撤。
-      // 移除条件：quill 发布 material_ui 适配版 → 升级 → 删掉
-      // builder 三行 + 本地化仅留 quill delegate 追加即可。
-      // spike 验证已收口（结论与实测数据见 docs/editor_migration_spike.md），
-      // 启动回真实应用。
+      // MaterialUiCompatibilityBridge 是过渡期工具（已 deprecated，但
+      // material_ui 1.11.1 仍在）。⚠️ 2026-12-07 更正：旧注释说"移除条件是
+      // quill 适配"已过期——flutter_quill 早在 2026-09 退役（lock 里 0 命中），
+      // 真正的桥需求方是 **vendored appflowy_editor**（174 个 lib 文件仍 import
+      // 官方 material；spike 实测桥是它拿到我们主题的唯一来源，见
+      // docs/editor_migration_spike.md:126-138）。
+      // 移除条件因此改为：appflowy 迁移到 material_ui（或上游出兼容版）后，
+      // 再删 builder 三行 + 本地化只留 GlobalMaterialLocalizations.delegates。
+      // 在那之前，即使升到 Flutter 3.50 也**不要**撤桥。
       home: const HomeScreen(),
     );
   }
