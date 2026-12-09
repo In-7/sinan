@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import 'canvas_item.dart';
+import 'canvas_typography.dart';
 import 'canvas_media.dart';
 import 'canvas_palette.dart';
 
@@ -399,7 +400,11 @@ class MindMapItem extends CanvasItem {
                 ),
               )
               ..pushStyle(
-                ui.TextStyle(color: color, fontSize: MindMapMetrics.fontSize),
+                ui.TextStyle(
+                  color: color,
+                  fontSize: MindMapMetrics.fontSize,
+                  fontFeatures: kCanvasPalt,
+                ),
               )
               ..addText(node.text))
             .build()

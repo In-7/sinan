@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'canvas_controller.dart';
 import 'canvas_item.dart';
+import 'canvas_typography.dart';
 import 'canvas_mindmap.dart';
 import 'canvas_painters.dart';
 
@@ -567,6 +568,7 @@ class _CardTextEditor extends StatelessWidget {
               fontSize: fontSize,
               color: inkColor,
               height: isNode ? MindMapMetrics.lineHeight : 1.4,
+              fontFeatures: kCanvasPalt,
             ),
             decoration: isNode
                 ? const InputDecoration(

@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import 'canvas_ai.dart';
+import 'canvas_typography.dart';
 import 'canvas_media.dart';
 import 'canvas_mindmap.dart';
 import 'canvas_palette.dart';
@@ -658,7 +659,11 @@ class CardItem extends CanvasItem {
     // Phase 4: 支持 markdown 富文本（粗体/斜体/代码/链接）
     final ui.Paragraph paragraph = RichTextParser.parse(
       text,
-      ui.TextStyle(color: color, fontSize: CardMetrics.fontSize),
+      ui.TextStyle(
+        color: color,
+        fontSize: CardMetrics.fontSize,
+        fontFeatures: kCanvasPalt,
+      ),
       width,
       paragraphStyle: ui.ParagraphStyle(
         fontSize: CardMetrics.fontSize,
@@ -796,7 +801,9 @@ class CanvasGroupItem extends CanvasItem {
     final ui.ParagraphBuilder builder = ui.ParagraphBuilder(
       ui.ParagraphStyle(textAlign: ui.TextAlign.left, fontSize: 12),
     );
-    builder.pushStyle(ui.TextStyle(color: color, fontSize: 12));
+    builder.pushStyle(
+      ui.TextStyle(color: color, fontSize: 12, fontFeatures: kCanvasPalt),
+    );
     builder.addText(label);
     final ui.Paragraph p = builder.build();
     p.layout(const ui.ParagraphConstraints(width: 240));

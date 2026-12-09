@@ -537,6 +537,7 @@ class CalendarListResults extends ConsumerWidget {
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: Bauhaus.ink(b),
                     fontWeight: FontWeight.w600,
+                    fontFeatures: AppTheme.cjkPalt,
                   ),
                 ),
                 const Spacer(),
@@ -1845,7 +1846,10 @@ class _CompactMonthHeader extends ConsumerWidget {
       children: <Widget>[
         Text(
           '${month.month}月${selected.day}日',
-          style: theme.textTheme.titleSmall?.copyWith(color: Bauhaus.ink(b)),
+          style: theme.textTheme.titleSmall?.copyWith(
+            color: Bauhaus.ink(b),
+            fontFeatures: AppTheme.cjkPalt,
+          ),
         ),
         const Spacer(),
         if (showGoToday) ...<Widget>[
@@ -3194,6 +3198,8 @@ class _CalendarView extends ConsumerWidget {
             style: theme.textTheme.titleLarge?.copyWith(
               color: Bauhaus.ink(scheme.brightness),
               fontWeight: FontWeight.w500,
+              // 日历文字与编辑器/灵感共用 palt 底层（2026-12-09）。
+              fontFeatures: AppTheme.cjkPalt,
             ),
           ),
         ),
@@ -3354,6 +3360,7 @@ class _CalCellState extends State<_CalCell> {
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: dayInk,
                     fontWeight: dayWeight,
+                    fontFeatures: AppTheme.cjkPalt,
                   ),
                 ),
               ],

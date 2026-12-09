@@ -114,6 +114,20 @@ void main() {
     return container;
   }
 
+  testWidgets('日历文字启用 palt 标点压缩（2026-12-09 底层统一）', (
+    WidgetTester tester,
+  ) async {
+    await pumpCalendar(tester);
+    // 月份标题（"YYYY 年 M 月"）走日历自己的 titleLarge 样式。
+    final Finder month = find.textContaining('月').first;
+    final Text title = tester.widget<Text>(month);
+    expect(
+      title.style?.fontFeatures?.map((f) => f.feature),
+      contains('palt'),
+      reason: '日历月份标题与编辑器/灵感共用 AppTheme.cjkPalt',
+    );
+  });
+
   testWidgets('日历：左 240 列做导航、右格卡片结果页、可折叠、无筛选与搜索', (WidgetTester tester) async {
     final ProviderContainer container = await pumpCalendar(tester);
 
