@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as official;
 import 'package:flutter_math_fork/flutter_math.dart' as math;
 import 'package:flutter_test/flutter_test.dart';

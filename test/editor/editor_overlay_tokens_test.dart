@@ -1,5 +1,6 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as official;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

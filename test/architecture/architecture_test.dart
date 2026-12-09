@@ -19,6 +19,11 @@ void main() {
       const Set<String> allowed = <String>{
         'dart:',
         'package:flutter/',
+        // Flutter 3.50 起 material/cupertino 拆成独立官方包，flutter/material
+        // 已 deprecated。canvas_view 的 showMenu/Icons 只在 material_ui 有，
+        // 它是 Flutter 核心设计包的拆包、不是应用层依赖——等同 package:flutter。
+        // 放行理由见 docs/architecture.md §2（2026-12-09 升级 3.50 时显式加）。
+        'package:material_ui/',
       };
 
       final List<String> violations = <String>[];

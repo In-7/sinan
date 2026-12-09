@@ -1,5 +1,5 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/editor/blocks/toggle_block_component.dart';
 import 'package:sinan/src/editor/core/block_height_predictor.dart';

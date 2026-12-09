@@ -18,6 +18,7 @@ import 'package:appflowy_editor/src/editor/find_replace_menu/find_replace_widget
 // 官方 material（appflowy 内部那一套）：查找面板的 `TextField` 找的是**官方**
 // `Material` 祖先，material_ui 的同名类不算数，见 [_buildFindMenu]。
 // ignore: implementation_imports
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as official;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';

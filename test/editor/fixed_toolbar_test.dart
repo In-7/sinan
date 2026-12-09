@@ -2,6 +2,7 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 // 官方 material：vendored 工具栏用的是它（material_ui 的同名类型是另一套）。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as official;
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyEvent, LogicalKeyboardKey, PhysicalKeyboardKey;

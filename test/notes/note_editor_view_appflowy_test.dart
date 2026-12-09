@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
 // 官方 material：appflowy 内部用的是它，断言渲染树必须用官方类型
 // （material_ui 的同名类型是另一套）。加前缀避免与本文件的 material_ui 冲突。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as official;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

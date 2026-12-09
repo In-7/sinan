@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 图片全屏预览（lightbox，对标网页/飞书预览器）：
 import '../../theme/tokens.dart';

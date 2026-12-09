@@ -40,11 +40,18 @@ archive/                     quill 旧视图归档（已从构建与分析中排
 
 ## 二、`canvas/kernel/` 是纯内核（最重要的一条）
 
-13 个文件，实测只 import：`dart:*` + `package:flutter/{widgets,gestures,services}` +
-`package:perfect_freehand` + **同目录内**文件。全仓最好的结构，也是画布能跑得动的原因：
-内核不碰 widget 树、不碰数据库、不碰 provider，所以可单测、可复用、可独立演进。
+内核只 import：`dart:*` + `package:flutter/{widgets,gestures,services}` +
+`package:material_ui/` + **同目录内**文件。全仓最好的结构，也是画布能跑得动的原因：
+内核不碰数据库、不碰 provider，所以可单测、可复用、可独立演进。
 
-`test/architecture/architecture_test.dart` 把这条**锁住**了——越界即红。
+> **2026-12-09 放行 `material_ui`**：Flutter 3.50 把 material/cupertino 拆成独立
+> 官方包，`package:flutter/material.dart` 已 deprecated（未来会移除）。
+> `canvas_view.dart` 是内核的输入/绘制层，`showMenu`/`Icons` 只存在于 material
+> 包中——`material_ui` 是**Flutter 核心设计库的拆包**，不是应用层依赖，地位等同
+> `package:flutter`。放行记录在 `test/architecture/architecture_test.dart` 白名单。
+> （旧文档曾写"13 个文件 + perfect_freehand"，均已随 2026-12 笔迹清理过期。）
+
+`test/architecture/architecture_test.dart` 把边界**锁住**了——越界即红。
 
 内核内部形态：
 

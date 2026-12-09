@@ -2,6 +2,7 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 // 官方 material：appflowy 内部用的是它。introspection 必须用官方类型，
 // 否则 find.byType 找不到 appflowy 建立的 widget（material_ui 的同名
 // Material 层类型是**另一套**）。加前缀避免与本文件的 material_ui 冲突。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as official;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
