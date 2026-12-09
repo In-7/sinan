@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart' show FontLoader, rootBundle;
+import 'package:flutter_test/flutter_test.dart' show TestWidgetsFlutterBinding;
 import 'package:sinan/src/theme/app_theme.dart';
 
 /// **生产同一份**字体资产的路径（与 `pubspec.yaml` 的 fonts 段一一对应）。
@@ -23,4 +24,17 @@ Future<void> loadAppFont({String? family, String? asset}) async {
   final FontLoader loader = FontLoader(family ?? AppTheme.editorFont)
     ..addFont(rootBundle.load(asset ?? appFontAsset));
   await loader.load();
+  // Flutter 3.50 起 FontLoader.load() 会经 platform channel 异步发 fontsChange
+  // 系统消息 ⇒ RelayoutWhenSystemFontsChangeMixin 注册 transient frame callback。
+  // loader.load() 返回时消息还没落地，直接 pump 消化不到 ⇒ 测试结束时
+  // post-test 断言 "An animation is still running" 红（3.50 实测 6 个中招）。
+  // 用 runAsync 让真实异步通道先处理完，再 binding 级 pump 一帧清掉 callback。
+  final TestWidgetsFlutterBinding binding = TestWidgetsFlutterBinding.ensureInitialized();
+  await binding.runAsync<void>(() async {});
+  // setUpAll 里没有 fake-async 测试上下文，binding.pump 会断言 inTest。
+  // 那批测试加载字体后不建 widget tree，也就没注册 fontsChange callback，
+  // 不需要 pump。
+  if (binding.inTest) {
+    await binding.pump(Duration.zero);
+  }
 }
