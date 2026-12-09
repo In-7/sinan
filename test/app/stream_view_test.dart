@@ -397,7 +397,7 @@ void main() {
     // 用户要最简：图钉就是直接开系统文件框（默认桌面），不再弹
     // 「选文件 / 粘贴剪贴板」的来源选择器；截图走输入框里的 Ctrl+V。
     // 2026-11-17 视频 Tier 0：文件框同时放行视频（tooltip 同步更名）。
-    expect(find.byTooltip('贴图片/视频'), findsOneWidget);
+    expect(find.byTooltip('添加图片/视频'), findsOneWidget);
     expect(find.text('选择图片文件…'), findsNothing);
     expect(find.text('粘贴剪贴板图片'), findsNothing);
   });

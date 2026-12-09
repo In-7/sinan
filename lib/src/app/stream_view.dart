@@ -1139,18 +1139,19 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
               final int length = value.text.trim().length;
               return Row(
                 children: <Widget>[
-                  // **贴图/视频入口**：左下图钉，点一下打开文件框（默认桌面，
-                  // 可多选）。截图走 Ctrl+V（输入框里直接贴上剪贴板的图）；
-                  // 右键菜单粘贴文本即可。
+                  // **贴图/视频入口**：左下带圆的 + 号（2026-12-09 用户定），
+                  // 点一下打开文件框（默认桌面，可多选）。图标从"图片"改成
+                  // 通用加号——它也是"往这条灵感添加东西"的意思，截图走
+                  // Ctrl+V（输入框里直接贴上剪贴板的图）；右键菜单粘贴文本即可。
                   IconButton(
                     onPressed: _pickFiles,
-                    tooltip: '贴图片/视频',
+                    tooltip: '添加图片/视频',
                     iconSize: Tokens.iconMd,
                     style: IconButton.styleFrom(
                       minimumSize: const Size(36, 36),
                       foregroundColor: scheme.onSurfaceVariant,
                     ),
-                    icon: const tabler.Photo(),
+                    icon: const tabler.CirclePlus(),
                   ),
                   const SizedBox(width: Tokens.spaceXs),
                   // `Expanded`（不是 Flexible）：状态文案吃掉左侧剩余宽度，把
