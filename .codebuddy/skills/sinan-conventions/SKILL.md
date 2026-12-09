@@ -99,6 +99,9 @@ allowed-tools: Read,Write,Bash
 - **探针实测（字号 100）**：`palt` 单独 = `halt` 单独（`。` 100→50、`里。国` 300→250、汉字不变）；**`palt+halt` 同时开 ⇒ 标点宽度变 0**（`。`=0、`里。国` 300→200）。所以全应用统一用 `palt`，**永远不要再加 `halt`**。
 - 中文标点排版的边界要分开看：**字→标点**不折叠（GB/T 15834 规定标点占 1em、居左下；`text-spacing-trim` 也只折叠标点→标点）；**标点→标点**才挤压，且相同标点连排不叠加 letterSpacing（否则 `-0.1em` 线性累积挤成点线，见补丁 21 修正）。
 - `applyCjkTextSpacing` 是 **TextSpan 专用**，画布 `ui.ParagraphBuilder` / 普通 `Text` / `TextField` 都调不到；别指望它自动覆盖全应用。
+- **全项目底层 = `AppTheme.cjkPalt`**（2026-12-09 定，试用版）：编辑器正文/标题（`EditorTypography.body()`）、笔记标题输入框、灵感卡正文 + 捕获框都引用这一个常量。新入口要 palt 就引它，**不要散写 `FontFeature.enable('palt')`，更不要加 `halt`**。
+- **排版改动零迁移**：`blocks.props_json` 只存文本、不存渲染样式；`BlockHeights._measured` 是内存 Map、进程重启即清。所以改 palt/间距后已有笔记打开即生效，不需要 DB 迁移或重写块。
+- **块高仍逐像素对齐**：`note_editor_view_appflowy.dart:1331-1349` 给预测器传同一个 typography，`block_height_predictor.dart:532` 调同一个 `applyCjkTextSpacing` ⇒ 预测与渲染结构上同源。`block_height_predictor_spike_test.dart` 实测「粗体+palt+中西文间距」「连续标点互挤」两用例预测=实测=0.0px（整篇最差 -0.5px 与标点无关）。
 
 ### 5.1.4 Widget 测试：搭台要像真机
 
