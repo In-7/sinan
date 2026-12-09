@@ -292,11 +292,19 @@ class _ToolButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: icon,
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      onPressed: onTap,
+    // ⚠️ 黑底预览必须显式给白色 IconTheme（2026-12-09 用户实报"关闭图标不见了"）：
+    // tabler 图标不读 Material IconTheme，AppIconTheme 桥接会把色设成
+    // onSurfaceVariant（亮色主题=深灰）⇒ 在纯黑底上全部图标隐形，只有硬编码
+    // 白色的「100%」看得见。桥接的 resolve() 每次从最近的 IconTheme.of(context)
+    // 取色，所以这里包一层就一处修好（含 −、+、适应窗口、关闭 ×）。
+    return IconTheme(
+      data: const IconThemeData(color: Colors.white),
+      child: IconButton(
+        icon: icon,
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        onPressed: onTap,
+      ),
     );
   }
 }

@@ -126,7 +126,34 @@ void main() {
     expect(find.text('100%'), findsOneWidget, reason: '双击图片应弹全屏灯箱');
 
 
-    // Esc 收起，回到编辑器。
+    // 黑底灯箱的工具栏图标必须是白色（2026-12-09 实报"关闭图标不见了"）：
+    // tabler 不读 Material IconTheme，桥接默认给 onSurfaceVariant（深灰）⇒
+    // 在黑底上隐形。_ToolButton 外包白色 IconTheme 修好，这里逐枚钉死。
+    final Finder close = find.byTooltip('关闭（Esc）');
+    expect(close, findsOneWidget);
+    expect(
+      IconTheme.of(tester.element(close)).color,
+      Colors.white,
+      reason: '黑底预览的关闭 × 必须显式白，否则深灰在黑底上不可见',
+    );
+    for (final String tip in <String>['缩小', '放大', '适应窗口']) {
+      expect(
+        IconTheme.of(tester.element(find.byTooltip(tip))).color,
+        Colors.white,
+        reason: '$tip 同样是黑底工具栏图标',
+      );
+    }
+
+    // 关闭按钮真能收起灯箱（标题栏关闭按钮口径）。
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsNothing, reason: '点关闭应收起灯箱');
+    // 再开一次，验证 Esc 仍可用。
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('100%'), findsNothing, reason: 'Esc 应收起灯箱');
