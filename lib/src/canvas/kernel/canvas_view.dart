@@ -87,6 +87,13 @@ final class _CanvasMenuInsert extends _CanvasMenuAction {
   final CanvasInsertKind kind;
 }
 
+/// 拉线落空菜单里选的块类型（2026-12-03）：走 completeConnectDrop
+/// （建块+自动连边，一条撤销命令），不是普通 insertBlock。
+final class _CanvasMenuConnectInsert extends _CanvasMenuAction {
+  const _CanvasMenuConnectInsert(this.kind) : super._();
+  final CanvasInsertKind kind;
+}
+
 class _CanvasViewState extends State<CanvasView> {
   @override
   Widget build(BuildContext context) {
@@ -121,7 +128,14 @@ class _CanvasViewState extends State<CanvasView> {
                   child: Listener(
                     onPointerDown: controller.onPointerDown,
                     onPointerMove: controller.onPointerMove,
-                    onPointerUp: controller.onPointerUp,
+                    onPointerUp: (PointerUpEvent event) {
+                      controller.onPointerUp(event);
+                      // 拉线落空后内核记了待定请求 ⇒ 此刻（事件回调，不在 build 里）
+                      // 弹创建菜单，落点固定在松手的世界坐标。
+                      if (controller.pendingConnectDrop != null) {
+                        _showConnectDropMenu(context, event.localPosition);
+                      }
+                    },
                     onPointerCancel: controller.onPointerCancel,
                     onPointerSignal: controller.onPointerSignal,
                   // opaque：空白区域也要能接到 down / 滚轮（Stack 里的 CustomPaint
@@ -305,6 +319,8 @@ class _CanvasViewState extends State<CanvasView> {
             controller.beginEditOfSelection();
           case _CanvasMenuInsert(:final CanvasInsertKind kind):
             controller.insertBlock(kind, worldPosition: world);
+          case _CanvasMenuConnectInsert(:final CanvasInsertKind kind):
+            controller.completeConnectDrop(kind);
         }
       }),
     );
@@ -316,6 +332,58 @@ class _CanvasViewState extends State<CanvasView> {
     CanvasInsertKind kind,
   ) => PopupMenuItem<_CanvasMenuAction>(
     value: _CanvasMenuInsert(kind),
+    child: Row(children: [
+      Icon(icon, size: 18),
+      const SizedBox(width: 8),
+      Text(label),
+    ]),
+  );
+
+  /// 拉线落空的创建菜单（2026-12-03，Capacities 式）：在松手处列可建块类型，
+  /// 选中即在该坐标建块并从原节点连过来；点外部 / Esc 取消。
+  void _showConnectDropMenu(BuildContext context, Offset localPosition) {
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox;
+    final RenderBox self = context.findRenderObject() as RenderBox;
+    // localPosition 相对本 widget；转全局再交给 showMenu（它只吃全局坐标）。
+    final Offset globalPosition = self.localToGlobal(localPosition);
+    unawaited(
+      showMenu<_CanvasMenuAction>(
+        context: context,
+        position: RelativeRect.fromRect(
+          Rect.fromPoints(globalPosition, globalPosition),
+          Offset.zero & overlay.size,
+        ),
+        items: <PopupMenuEntry<_CanvasMenuAction>>[
+          const PopupMenuItem<_CanvasMenuAction>(
+            enabled: false,
+            child: Text('连接新建', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          _connectInsert(Icons.sticky_note_2_outlined, '卡片', CanvasInsertKind.card),
+          _connectInsert(Icons.image_outlined, '图片', CanvasInsertKind.image),
+          _connectInsert(Icons.crop_square_outlined, '形状', CanvasInsertKind.shape),
+          const PopupMenuDivider(),
+          _connectInsert(Icons.account_tree_outlined, '思维导图', CanvasInsertKind.mindMap),
+        ],
+      ).then((_CanvasMenuAction? action) {
+        if (action == null) {
+          // 点外部/Esc = 取消，不留待定请求。
+          if (mounted) widget.controller.cancelConnectDrop();
+          return;
+        }
+        if (action case _CanvasMenuConnectInsert(:final CanvasInsertKind kind)) {
+          widget.controller.completeConnectDrop(kind);
+        }
+      }),
+    );
+  }
+
+  static PopupMenuItem<_CanvasMenuAction> _connectInsert(
+    IconData icon,
+    String label,
+    CanvasInsertKind kind,
+  ) => PopupMenuItem<_CanvasMenuAction>(
+    value: _CanvasMenuConnectInsert(kind),
     child: Row(children: [
       Icon(icon, size: 18),
       const SizedBox(width: 8),

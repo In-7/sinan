@@ -438,6 +438,71 @@ void main() {
       controller.dispose();
     });
 
+    testWidgets('拉线落空记待定请求；新建块自动连边、一次撤销全退（2026-12-03）',
+        (tester) async {
+      final CanvasController controller = CanvasController();
+      controller.setTool(CanvasTool.connect);
+      final ShapeItem a = ShapeItem(
+        id: 'shape-a',
+        rect: const Rect.fromLTWH(0, 0, 100, 60),
+        kind: CanvasShapeKind.rectangle,
+        color: const Color(0xFF000000),
+      );
+      controller.document.addItem(a);
+
+      // 从 a 的右边拉到空白处 (300, 30)：没有目标 item ⇒ 落空。
+      final TestPointer p = TestPointer(33, ui.PointerDeviceKind.mouse);
+      controller.onPointerDown(p.down(const Offset(100, 30)));
+      controller.onPointerMove(p.move(const Offset(300, 30)));
+      controller.onPointerUp(p.up());
+
+      final ConnectDropRequest? req = controller.pendingConnectDrop;
+      expect(req, isNotNull, reason: '落空应记待定请求供视图弹菜单');
+      expect(req!.from.id, 'shape-a');
+      expect(req.world, const Offset(300, 30));
+      expect(controller.document.items, hasLength(1), reason: '落空本身不建块');
+
+      // 视图选「形状」⇒ 落点建块 + 自动连边。
+      controller.completeConnectDrop(CanvasInsertKind.shape);
+      expect(controller.pendingConnectDrop, isNull);
+      expect(controller.document.items, hasLength(2));
+      final CanvasItem created = controller.document.items.last;
+      expect(created.rect.center, const Offset(300, 30));
+      expect(controller.document.edges, hasLength(1));
+      expect(controller.document.edges.single.fromItemId, 'shape-a');
+      expect(controller.document.edges.single.toItemId, created.id);
+
+      // 一次撤销：块和边一起回退（batch 语义）。
+      controller.undo();
+      expect(controller.document.items, hasLength(1));
+      expect(controller.document.edges, isEmpty);
+      controller.dispose();
+    });
+
+    testWidgets('拉线落空点取消 ⇒ 不留待定请求（2026-12-03）', (tester) async {
+      final CanvasController controller = CanvasController();
+      controller.setTool(CanvasTool.connect);
+      final ShapeItem a = ShapeItem(
+        id: 'shape-a',
+        rect: const Rect.fromLTWH(0, 0, 100, 60),
+        kind: CanvasShapeKind.rectangle,
+        color: const Color(0xFF000000),
+      );
+      controller.document.addItem(a);
+
+      final TestPointer p = TestPointer(34, ui.PointerDeviceKind.mouse);
+      controller.onPointerDown(p.down(const Offset(100, 30)));
+      controller.onPointerMove(p.move(const Offset(300, 30)));
+      controller.onPointerUp(p.up());
+      expect(controller.pendingConnectDrop, isNotNull);
+
+      controller.cancelConnectDrop();
+      expect(controller.pendingConnectDrop, isNull);
+      expect(controller.document.items, hasLength(1));
+      expect(controller.document.edges, isEmpty);
+      controller.dispose();
+    });
+
     testWidgets('关系标签写进 props、带端点、可撤销（2026-12-03）', (tester) async {
       final CanvasController controller = CanvasController();
       controller.setTool(CanvasTool.connect);

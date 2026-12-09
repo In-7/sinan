@@ -42,6 +42,14 @@ Rect _unionBounds(List<CanvasItem> items) {
   return result;
 }
 
+/// 拉线松手落在空白处时的待定请求（2026-12-03，Capacities 式持续生长）。
+/// 内核只暴露这个状态，由视图层弹创建菜单——内核不依赖任何 UI 组件。
+typedef ConnectDropRequest = ({
+  CanvasItem from,
+  CanvasSide? fromSide,
+  Offset world,
+});
+
 /// 可插入的画布块类型（右键创建菜单 / 命令面板 / 快捷键共用）。
 ///
 /// 2026-12-03 定：画布是无限输入图，节点是各类功能块，文本只是其一。
@@ -324,6 +332,10 @@ class CanvasController extends ChangeNotifier {
   /// 连线预览的当前光标世界坐标（随 pointer move 更新）。
   Offset? _pendingCursor;
 
+  /// 拉线落空的待定请求：有值时视图层弹「新建块」菜单（2026-12-03）。
+  ConnectDropRequest? _connectDropRequest;
+  ConnectDropRequest? get pendingConnectDrop => _connectDropRequest;
+
   /// 当前选中的连线（点已有连线选中；Delete 删除）。
   CanvasEdge? _selectedEdge;
 
@@ -508,6 +520,7 @@ class CanvasController extends ChangeNotifier {
     _pendingFrom = null;
     _pendingCursor = null;
     _pendingFromSide = null;
+    _connectDropRequest = null;
     _edgeGripEdge = null;
     _edgeGripCursor = null;
     notifyListeners();
@@ -734,6 +747,7 @@ class CanvasController extends ChangeNotifier {
   CanvasItem insertBlock(
     CanvasInsertKind kind, {
     Offset? worldPosition,
+    bool silent = false,
   }) {
     final Offset center = worldPosition ??
         camera.screenToWorld(viewport.center(Offset.zero));
@@ -763,11 +777,56 @@ class CanvasController extends ChangeNotifier {
       ),
     };
     document.addItem(item); // 进撤销栈，绝不直接改 _items。
-    setTool(CanvasTool.select);
-    selectItems(<CanvasItem>[item]);
-    notifyListeners();
+    if (!silent) {
+      setTool(CanvasTool.select);
+      selectItems(<CanvasItem>[item]);
+      notifyListeners();
+    }
     return item;
   }
+
+  /// 拉线落空后选定类型：在落点建块 + 从原节点连过来，**一条撤销命令**。
+  ///
+  /// 用 [CanvasDocument.batch] 包住 insertBlock 与 addEdge——否则 Ctrl+Z
+  /// 只删边不删块（用户会以为撤销坏了）。
+  void completeConnectDrop(CanvasInsertKind kind) {
+    final ConnectDropRequest? req = _connectDropRequest;
+    if (req == null) return;
+    _connectDropRequest = null;
+    late final CanvasItem created;
+    final CanvasItem source = req.from; // record 字段访问不做类型提升，先取局部。
+    document.batch(() {
+      created = insertBlock(kind, worldPosition: req.world, silent: true);
+      document.addEdge(
+        CanvasEdge(
+          fromItemId: source.id,
+          toItemId: created.id,
+          fromId: source is CardItem ? source.blockId : '',
+          toId: created is CardItem ? (created as CardItem).blockId : '',
+          fromSide: req.fromSide,
+          toSide: _oppositeSide(req.fromSide),
+        ),
+      );
+    });
+    setTool(CanvasTool.select);
+    selectItems(<CanvasItem>[created]);
+    notifyListeners();
+  }
+
+  /// 取消拉线落空的待定请求（菜单选「取消」/ 按 Esc）。
+  void cancelConnectDrop() {
+    if (_connectDropRequest == null) return;
+    _connectDropRequest = null;
+    notifyListeners();
+  }
+
+  static CanvasSide? _oppositeSide(CanvasSide? side) => switch (side) {
+    CanvasSide.top => CanvasSide.bottom,
+    CanvasSide.bottom => CanvasSide.top,
+    CanvasSide.left => CanvasSide.right,
+    CanvasSide.right => CanvasSide.left,
+    null => null,
+  };
 
   /// 删除当前选中（item + 连线，框选 → Delete）。
   void deleteSelection() {
@@ -1139,6 +1198,7 @@ class CanvasController extends ChangeNotifier {
       _pendingFrom = null;
       _pendingCursor = null;
       _pendingFromSide = null;
+      _connectDropRequest = null;
       _edgeGripEdge = null;
       _edgeGripCursor = null;
       // item 拖拽/缩放/旋转：就地改过的 rect/angle 弹回起点快照。
@@ -1345,15 +1405,27 @@ class CanvasController extends ChangeNotifier {
     _selectedEdge = next;
   }
 
-  /// 连线松手：命中另一张卡片才建边，否则取消（不残留半截）。
+  /// 连线松手：命中另一张 item 则建边；落在空白则记下待定请求，由视图层弹
+  /// 创建菜单（Capacities 式持续生长，2026-12-03）。点在起点自己身上仍取消。
   void _commitConnect(Offset world) {
     final CanvasItem? from = _pendingFrom;
+    final CanvasSide? fromSide = _pendingFromSide;
     final CanvasItem? to = document.hitItemAt(
       world,
       camera.toWorld(_itemHitTolerance),
     );
     _pendingFrom = null;
     _pendingCursor = null;
+    _pendingFromSide = null;
+    if (from != null && to == null) {
+      _connectDropRequest = (
+        from: from,
+        fromSide: fromSide,
+        world: world,
+      );
+      notifyListeners();
+      return;
+    }
     if (from != null && to != null && to != from) {
       // 同向重复不重复建：端点/几何完全重合的两条边在屏幕上分不出来，
       // 删除也只能删中其中一条（"看不见的重复"比"少一条"更糟）。
@@ -1371,7 +1443,7 @@ class CanvasController extends ChangeNotifier {
             // 兼容旧存档：CardItem 同时写 blockId
             fromId: from is CardItem ? from.blockId : '',
             toId: to is CardItem ? to.blockId : '',
-            fromSide: _pendingFromSide,
+            fromSide: fromSide,
             toSide: _portAt(to.rect, world),
           ),
         );
