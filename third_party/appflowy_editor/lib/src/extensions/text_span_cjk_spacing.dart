@@ -104,7 +104,16 @@ bool _isSqueezablePunct(int unit) => _squeezablePunct.contains(unit);
 /// 两规则在同一边界上互斥：间距要拉丁侧，互挤要两侧皆标点。
 double _adjustAfter(int a, int b, double gapEm, double squeezeEm) {
   if (_needsGapBetween(a, b)) return gapEm;
-  if (_isSqueezablePunct(a) && _isSqueezablePunct(b)) return -squeezeEm;
+  if (_isSqueezablePunct(a) && _isSqueezablePunct(b)) {
+    // 2026-12-09 修正：**完全相同的标点连排不叠加互挤**。
+    // palt 已把全角标点压到约半宽（异类相邻时残余墨缝 0.15–0.17em，
+    // 补 -0.1em 是实测标定）；但同类连排（「。。。。」）时每对都收
+    // 0.1em 会线性累积——30 个句号累积 -3em，挤成一条点线（用户实报）。
+    // CSS text-spacing-trim 靠字体 halt/chws 把标点变半宽、不额外加字距；
+    // 我们这里的 -0.1em 只对**异类**相邻（。」、！？、』，）保留。
+    if (a == b) return 0;
+    return -squeezeEm;
+  }
   return 0;
 }
 

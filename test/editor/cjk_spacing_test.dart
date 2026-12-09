@@ -167,6 +167,21 @@ void main() {
       expect(applyCjkTextSpacing(wrapped), same(wrapped));
     });
 
+    test('相同标点连排不叠加互挤（2026-12-09 实报修正）', () {
+      // 「。。。。」：palt 已半宽化，不再逐对收 0.1em——否则累积成点线。
+      final TextSpan result = applyCjkTextSpacing(
+        const TextSpan(text: '。。。。', style: TextStyle(fontSize: 20)),
+      );
+      // 无互挤点 ⇒ 整段不切分（与「字。字」同口径），这是修复的证据。
+      expect(textsOf(result), <String>['。。。。']);
+      expect(gapsOf(result), <double>[0]);
+      // 异类相邻照旧挤：」！、！！ 等不同字符不受影响。
+      final TextSpan mixed = applyCjkTextSpacing(
+        const TextSpan(text: '。」！？', style: TextStyle(fontSize: 20)),
+      );
+      expect(gapsOf(mixed), <double>[-2, -2, -2, 0]);
+    });
+
     test('汉字与标点相邻不挤（只有标点对互挤）', () {
       const TextSpan span = TextSpan(text: '字。字');
       expect(applyCjkTextSpacing(span), same(span));
