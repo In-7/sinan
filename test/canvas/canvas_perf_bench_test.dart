@@ -69,6 +69,53 @@ void main() {
     debugPrint('\n$out');
     // 本用例只量数据，不做阈值断言（机器差异大）；上一条用例的护栏已覆盖量级退化。
   });
+
+  // ─────────── 拖拽单项：全量重绘的浪费（2026-12-09 性能层基线） ───────────
+  // 现状：ItemPainter 是单个 CustomPainter，画全部 item；拖动 1 张卡 ⇒ 全量重绘。
+  // 对照：把"不变的 N-1 项"录成静态 ui.Picture 复用，每帧只画拖动的那 1 项 +
+  // drawPicture(static)。量出差值 = 内核级 Picture 缓存的理论收益上限。
+  test('拖拽单项：全量重绘 vs 静态 Picture + 活动项（性能层基线）', () {
+    final StringBuffer out = StringBuffer()
+      ..writeln('### 拖拽单项基准（中位数 μs，视口内全部可见）')
+      ..writeln('| item 数 | 全量重绘（现状） | 静态 Picture + 1 活动项 | '
+          '只画 1 活动项（下限） | 理论加速 |')
+      ..writeln('|---:|---:|---:|---:|---:|');
+
+    final CanvasCamera camera = CanvasCamera(scale: 1);
+    for (final int count in const <int>[100, 500, 1000, 2000]) {
+      final List<CanvasItem> items = _docWithCards(count).items;
+      // 直接把全部 item 传进 painter（跳过视口裁剪）⇒ 模拟"视口里很多组件"。
+      final int fullUs = _measureUs(
+        () => _paintItems(camera, items, lod: true, lodScale: camera.scale),
+      );
+
+      // B：静态 Picture（录一次，不计时）+ drawPicture + 只画活动项。
+      final ui.Picture staticPicture = _recordItems(camera, items.skip(1).toList());
+      final int cachedUs = _measureUs(() {
+        final ui.PictureRecorder rec = ui.PictureRecorder();
+        final ui.Canvas canvas = ui.Canvas(rec);
+        canvas.drawPicture(staticPicture);
+        _paintOne(camera, items.first, canvas);
+        rec.endRecording().dispose();
+      });
+
+      // C：理论下限——只画活动项（连 drawPicture 都不做）。
+      final int oneUs = _measureUs(() {
+        final ui.PictureRecorder rec = ui.PictureRecorder();
+        final ui.Canvas canvas = ui.Canvas(rec);
+        _paintOne(camera, items.first, canvas);
+        rec.endRecording().dispose();
+      });
+      staticPicture.dispose();
+
+      out.writeln(
+        '| $count | ${_fmt(fullUs)} | ${_fmt(cachedUs)} | ${_fmt(oneUs)} | '
+            '${(fullUs / cachedUs).toStringAsFixed(1)}× |',
+      );
+    }
+    debugPrint('\n$out');
+    // 只打印、不阈值断言——机器差异大；优化前后同一台机器对比即可。
+  });
 }
 
 // ─────────────────────────── 工具 ───────────────────────────
@@ -105,6 +152,28 @@ CanvasDocument _docWithCards(int count) {
     );
   }
   return doc;
+}
+
+/// 把一组 item 录成静态 Picture（只录一次，用于对照"复用缓存" scenario）。
+ui.Picture _recordItems(CanvasCamera camera, List<CanvasItem> items) {
+  final ui.PictureRecorder recorder = ui.PictureRecorder();
+  final ui.Canvas canvas = ui.Canvas(recorder);
+  ItemPainter(
+    camera: camera,
+    items: items,
+    lod: true,
+    lodScale: camera.scale,
+  ).paint(canvas, const Size(1600, 1000));
+  return recorder.endRecording();
+}
+
+/// 只画一个活动 item（拖拽中的那张卡），不含其余组件。
+void _paintOne(CanvasCamera camera, CanvasItem item, ui.Canvas canvas) {
+  canvas.save();
+  canvas.translate(camera.translation.dx, camera.translation.dy);
+  canvas.scale(camera.scale);
+  item.paint(canvas);
+  canvas.restore();
 }
 
 void _paintItems(
