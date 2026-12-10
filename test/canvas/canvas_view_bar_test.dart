@@ -46,13 +46,24 @@ void main() {
         matching: find.byType(PopupMenuItem<String>),
       ),
     );
-    // 整张菜单 Panel 的底边：用菜单第一项与最后一项的整体范围近似——
-    // 关键断言是「菜单顶边 < 按钮顶边」且菜单底边 <= 按钮顶边 + 容差。
     final Rect itemRect = menuBox.localToGlobal(Offset.zero) & menuBox.size;
     expect(
       itemRect.bottom,
       lessThanOrEqualTo(buttonRect.top + 1),
       reason: '菜单必须整体在按钮上方，不能盖住按钮',
+    );
+    // 最后一项（导入）也不能贴屏幕底部——否则就是移动端 bottom sheet 感。
+    final RenderBox lastItemBox = tester.renderObject<RenderBox>(
+      find.ancestor(
+        of: find.text('导入画布文件（替换当前）'),
+        matching: find.byType(PopupMenuItem<String>),
+      ),
+    );
+    final Rect lastRect = lastItemBox.localToGlobal(Offset.zero) & lastItemBox.size;
+    expect(
+      tester.view.physicalSize.height / tester.view.devicePixelRatio - lastRect.bottom,
+      greaterThan(20),
+      reason: '菜单整体应浮在按钮上方，不贴屏幕底部',
     );
     c.dispose();
   });

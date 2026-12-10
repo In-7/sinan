@@ -128,34 +128,54 @@ class _MoreMenuButton extends StatelessWidget {
   final VoidCallback? onExportBundle;
   final Future<void> Function()? onImport;
 
+  /// 菜单项高度（显式指定，供锚点上抬量精确计算）。
+  static const double _itemHeight = 40;
+  static const double _dividerHeight = 8;
+  static const double _gap = 6;
+
   Future<void> _open(BuildContext context) async {
     final RenderBox button = context.findRenderObject()! as RenderBox;
     final RenderBox overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final Offset topLeft = button.localToGlobal(Offset.zero, ancestor: overlay);
+
+    final List<PopupMenuEntry<String>> items = <PopupMenuEntry<String>>[
+      if (onExport != null)
+        const PopupMenuItem<String>(
+          value: 'png',
+          height: _itemHeight,
+          child: Text('导出 PNG'),
+        ),
+      if (onExportBundle != null)
+        const PopupMenuItem<String>(
+          value: 'bundle',
+          height: _itemHeight,
+          child: Text('导出画布文件（含图片）'),
+        ),
+      if (onImport != null) ...<PopupMenuEntry<String>>[
+        const PopupMenuDivider(height: _dividerHeight),
+        const PopupMenuItem<String>(
+          value: 'import',
+          height: _itemHeight,
+          child: Text('导入画布文件（替换当前）'),
+        ),
+      ],
+    ];
+    final int dividers = items.whereType<PopupMenuDivider>().length;
+    final double menuHeight = items.length * _itemHeight + dividers * _dividerHeight;
+
     final String? action = await showMenu<String>(
       context: context,
-      // 零高度矩形锚在按钮顶边 ⇒ route 的 _fitInsideScreen 把菜单抬到按钮上方。
+      // showMenu 的 _fitInsideScreen 会把 y+菜单高度 超出屏幕的菜单推到贴底
+      // （bottom sheet 感）。把锚点上抬一整个菜单高 + 间距 ⇒ 既不被贴底钳制，
+      // 菜单底边又正好停在按钮顶边上方——桌面菜单的就位感。
       position: RelativeRect.fromRect(
-        Rect.fromPoints(topLeft, topLeft),
+        Rect.fromPoints(topLeft.translate(0, -menuHeight - _gap), topLeft.translate(0, -menuHeight - _gap)),
         Offset.zero & overlay.size,
       ),
-      items: <PopupMenuEntry<String>>[
-        if (onExport != null)
-          const PopupMenuItem<String>(value: 'png', child: Text('导出 PNG')),
-        if (onExportBundle != null)
-          const PopupMenuItem<String>(
-            value: 'bundle',
-            child: Text('导出画布文件（含图片）'),
-          ),
-        if (onImport != null) ...<PopupMenuEntry<String>>[
-          const PopupMenuDivider(),
-          const PopupMenuItem<String>(
-            value: 'import',
-            child: Text('导入画布文件（替换当前）'),
-          ),
-        ],
-      ],
+      // 去掉默认 vertical 8px padding，menuHeight 才算得准。
+      menuPadding: EdgeInsets.zero,
+      items: items,
     );
     if (action == null) return;
     switch (action) {
