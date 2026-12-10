@@ -104,6 +104,14 @@ allowed-tools: Read,Write,Bash
 - **排版改动零迁移**：`blocks.props_json` 只存文本、不存渲染样式；`BlockHeights._measured` 是内存 Map、进程重启即清。所以改 palt/间距后已有笔记打开即生效，不需要 DB 迁移或重写块。
 - **块高仍逐像素对齐**：`note_editor_view_appflowy.dart:1331-1349` 给预测器传同一个 typography，`block_height_predictor.dart:532` 调同一个 `applyCjkTextSpacing` ⇒ 预测与渲染结构上同源。`block_height_predictor_spike_test.dart` 实测「粗体+palt+中西文间距」「连续标点互挤」两用例预测=实测=0.0px（整篇最差 -0.5px 与标点无关）。
 
+### 5.1.3c 画布静态层 Picture 缓存（2026-12-09）
+
+- `ItemPainter` 把非活动 item 录成 `ui.Picture` 复用（`CanvasItemLayerCache` 挂 controller 上跨 painter 实例存活），选中/编辑项每帧现画且在最上层；连线端点现算、stale 标记每帧画，**都不进缓存**。导出/AI 栅格化不传 cache ⇒ 全保真不变。
+- **Key 绝不能用 `repaintStamp`**：它每次 notify +1、拖动时每帧变 ⇒ 缓存永远失效。改用 `document.revision` + 静态项 id/rect/angle + 主题色 + LOD 判据。活动项从静态集排除后其 rect 变化不影响 key。
+- **图片未加载必须主动 invalidate**：解码完成只 `requestRepaint`（revision 不变），否则占位框被永久缓存。
+- 真实路径实测（非理论对照）：100 项 1.0×、500 项 1.8×、1000/2000 项 2.1×。小画布（<300 项）缓存无收益。
+- **测试坑**：`picture.toImage` 在 flutter test 里做两次会挂死（曾挂 10 分钟）。缓存正确性用 `cache.debugPicture` 身份 + key 结构断言，**不要栅格化对比**。
+
 ### 5.1.4 Widget 测试：搭台要像真机
 
 - 测坐标/菜单必须有**父布局偏移**（侧栏 280 + 标题栏 60），否则 global/local 混用测不出来。
