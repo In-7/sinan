@@ -785,16 +785,6 @@ class CanvasController extends ChangeNotifier {
     return item;
   }
 
-  /// 空白处回车建卡并立刻进编辑（2026-12-09）：画布是无限输入图，
-  /// 键盘流输入不该先右键再点「新建」。`insertBlock` 已把落点默认到视口中心，
-  /// 这里只补「建完就进编辑」——不包 batch，建卡本身一条命令即可。
-  CanvasItem insertCardAndEdit() {
-    final CanvasItem item = insertBlock(CanvasInsertKind.card);
-    beginEdit(item.id);
-    notifyListeners();
-    return item;
-  }
-
   /// 拉线落空后选定类型：在落点建块 + 从原节点连过来，**一条撤销命令**。
   ///
   /// 用 [CanvasDocument.batch] 包住 insertBlock 与 addEdge——否则 Ctrl+Z

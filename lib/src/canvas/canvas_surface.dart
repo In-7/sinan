@@ -257,16 +257,6 @@ class _CanvasSurfaceState extends State<CanvasSurface> {
     final bool ctrl =
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
-
-    // 回车：空白处建文本节点并立刻进编辑（2026-12-09，画布=无限输入图）。
-    // 只认**无修饰键**的裸回车——Ctrl+Enter / Shift+Enter 留作将来的
-    // 换行/同样式节点快捷键，不抢。编辑态已在上面 return，不会重复建卡。
-    if (!ctrl &&
-        !HardwareKeyboard.instance.isShiftPressed &&
-        event.logicalKey == LogicalKeyboardKey.enter) {
-      widget.controller.insertCardAndEdit();
-      return KeyEventResult.handled;
-    }
     if (ctrl && event.logicalKey == LogicalKeyboardKey.keyZ) {
       if (HardwareKeyboard.instance.isShiftPressed) {
         widget.controller.redo();
