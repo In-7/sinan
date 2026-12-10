@@ -102,14 +102,23 @@ class CanvasCamera {
       zoomAt(focalScreen, scale / _scale);
 
   /// 把世界矩形 [world] 装进视口（居中，四周留 [padding] 屏幕像素）。
-  void fit(Rect world, Size viewport, {double padding = 24}) {
+  ///
+  /// [maxScale] 是本次 fit 的**缩放上限**（默认 [maxScale] 字段 = 不额外限制）。
+  /// 「适应内容但不要放大」传 `maxScale: 当前 scale` 即可——对标 tldraw 的
+  /// `targetZoom: 1` / Miro 的 fit 停在 100%。
+  void fit(
+    Rect world,
+    Size viewport, {
+    double padding = 24,
+    double? maxScale,
+  }) {
     if (world.isEmpty || viewport.isEmpty) return;
     final double usableW = viewport.width - padding * 2;
     final double usableH = viewport.height - padding * 2;
     if (usableW <= 0 || usableH <= 0) return;
     final double nextScale = math
         .min(usableW / world.width, usableH / world.height)
-        .clamp(minScale, maxScale);
+        .clamp(minScale, math.min(maxScale ?? this.maxScale, this.maxScale));
     final Offset nextTranslation =
         Offset(viewport.width / 2, viewport.height / 2) -
         world.center * nextScale;

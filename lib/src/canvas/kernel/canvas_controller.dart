@@ -585,12 +585,32 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 适应内容：把所有笔迹装进视口。
+  /// 适应内容：把所有内容装进视口（2026-12-10 对标 tldraw/Miro 修正）。
+  ///
+  /// 三条口径（见 `docs` / 项目约定）：
+  /// ① **只缩不放**：`maxScale = 当前 scale`——小内容不会被放大到 400%，
+  ///    对应 tldraw `zoomToBounds(..., {targetZoom: 1})` / Miro fit 停在 100%。
+  /// ② **留白自适应**：`inset = min(128, 视口宽 × 0.28)`（tldraw 官方口径），
+  ///    大屏留白大、小屏留白小；此前写死 24px 在大屏上贴边。
+  /// ③ **分组框不主导取景**：group 是容器不是内容，一个空的大 group 不该
+  ///    把真正的卡片缩成蚂蚁——从 bounds 里排除（对标 tldraw frame 会主导
+  ///    的做法，但我们的 group 语义是「框住一组」而非内容本身，故排除）。
   void fitToContent() {
-    final Rect? bounds = document.bounds;
-    if (bounds == null) return;
-    camera.fit(bounds, _viewport);
+    final Rect? bounds = _contentBoundsExcludingGroups();
+    if (bounds == null || bounds.isEmpty || _viewport.isEmpty) return;
+    final double inset = math.min(128, _viewport.width * 0.28);
+    camera.fit(bounds, _viewport, padding: inset, maxScale: camera.scale);
     notifyListeners();
+  }
+
+  /// 参与「适应内容」的包围盒：排除分组框（容器，不是内容）。
+  Rect? _contentBoundsExcludingGroups() {
+    Rect? result;
+    for (final CanvasItem item in document.items) {
+      if (item is CanvasGroupItem) continue;
+      result = result == null ? item.bounds : result.expandToInclude(item.bounds);
+    }
+    return result;
   }
 
   /// 把某件 item 带到**视口中心**（画布内搜索"带我去看"用，2026-11-21）。
