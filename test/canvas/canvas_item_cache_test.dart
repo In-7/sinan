@@ -106,4 +106,59 @@ void main() {
     a.dispose();
     b.dispose();
   });
+
+  test('录制回调里 invalidate 不二次 dispose 旧图（实机崩溃回归）', () {
+    final CanvasItemLayerCache cache = CanvasItemLayerCache();
+    cache.staticPicture('k1', () {
+      final ui.PictureRecorder r = ui.PictureRecorder();
+      ui.Canvas(r); // 空录制
+      return r.endRecording();
+    });
+
+    // 第二次 key 失配：staticPicture 内部 dispose 旧图；若 build 里有人
+    // 误调 invalidate（真实崩溃路径），不能对同一张图二次 dispose。
+    bool threw = false;
+    try {
+      cache.staticPicture('k2', () {
+        cache.invalidate(); // 模拟 ItemPainter 曾经的写法
+        final ui.PictureRecorder r = ui.PictureRecorder();
+        ui.Canvas(r);
+        return r.endRecording();
+      });
+    } on Object catch (_) {
+      threw = true;
+    }
+    expect(threw, isFalse, reason: '不能二次 dispose 同一张 ui.Picture');
+    // first 已在第二次 staticPicture 换 key 时被内部 dispose ⇒ 这里不能再 dispose。
+    cache.dispose();
+  });
+
+  test('图片 loaded 变化使缓存失效（不靠 revision）', () {
+    // 用子类覆写 loaded（ImageItem.loaded 只读、由内部解码结果决定）。
+    final _FakeLoadedImage a = _FakeLoadedImage(false);
+    final _FakeLoadedImage b = _FakeLoadedImage(true);
+    final List<CanvasItem> unloaded = <CanvasItem>[a];
+    final List<CanvasItem> loaded = <CanvasItem>[b];
+
+    final CanvasItemLayerCache cache = CanvasItemLayerCache();
+    render(unloaded, cache: cache, activeIds: const <String>{});
+    final ui.Picture? before = cache.debugPicture;
+    render(loaded, cache: cache, activeIds: const <String>{});
+    expect(
+      identical(cache.debugPicture, before),
+      isFalse,
+      reason: '图片解码完成（loaded 翻转）必须让缓存失效重录',
+    );
+    cache.dispose();
+  });
+}
+
+/// 仅供测试：覆写 loaded 的可控图片项（Id/几何相同，只差加载状态）。
+class _FakeLoadedImage extends ImageItem {
+  _FakeLoadedImage(this.fakeLoaded)
+    : super(id: 'img', rect: const ui.Rect.fromLTWH(0, 0, 100, 80), src: '');
+
+  final bool fakeLoaded;
+  @override
+  bool get loaded => fakeLoaded;
 }

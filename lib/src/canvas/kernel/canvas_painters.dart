@@ -273,10 +273,10 @@ class ItemPainter extends CustomPainter {
         continue;
       }
       if (item is ImageItem && !item.loaded) {
+        // 只发加载请求；**绝不能在这里动缓存**：本函数可能在静态 Picture 的
+        // 录制回调里执行，invalidate 会二次 dispose 正在录的那张图（实机崩过）。
+        // 图片 loaded 状态已纳入 _staticKey ⇒ 解码完成后 key 自动失配重录。
         onImageMissing?.call(item);
-        // 图片解码完成会 requestRepaint，但 document.revision 不变 ⇒
-        // 缓存 key 不变会永远显示占位框。主动失效，等解码后重录。
-        cache?.invalidate();
       }
       final Color? slot = _slotColorOf(item);
       if (item.angle == 0) {
@@ -337,6 +337,9 @@ class ItemPainter extends CustomPainter {
         ..write(item.rect.height.toStringAsFixed(2))
         ..write(',')
         ..write(item.angle.toStringAsFixed(3))
+        // 图片解码完成只 requestRepaint（revision 不变）——把 loaded 纳入 key，
+        // 下一帧自动失配重录，否则占位框会被永久缓存。
+        ..write(item is ImageItem && item.loaded ? '|L' : '|_')
         ..write(';');
     }
     return key.toString();

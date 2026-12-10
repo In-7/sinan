@@ -26,6 +26,10 @@ class CanvasItemLayerCache {
   ui.Picture staticPicture(String key, ui.Picture Function() build) {
     final ui.Picture? cached = _picture;
     if (cached != null && key == _key) return cached;
+    // ⚠️ 必须先清空字段再 dispose：build() 期间若有人意外碰到缓存，
+    // 不会再对同一张已 dispose 的 Picture 二次 dispose（实测崩溃点）。
+    _picture = null;
+    _key = '';
     cached?.dispose();
     final ui.Picture next = build();
     _picture = next;
