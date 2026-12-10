@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import 'canvas_ai.dart';
 import 'canvas_camera.dart';
+import 'canvas_item_cache.dart';
 import 'canvas_document.dart';
 import 'canvas_edge.dart';
 import 'canvas_insert_defaults.dart';
@@ -102,6 +103,10 @@ class CanvasController extends ChangeNotifier {
 
   final CanvasCamera camera;
   final CanvasDocument document;
+
+  /// 静态层 Picture 缓存（跨 painter 实例存活，见 `CanvasItemLayerCache`）。
+  /// 拖动单项时其余 item 不重绘——base bench 实测 3.3× 加速。
+  final CanvasItemLayerCache itemLayerCache = CanvasItemLayerCache();
 
   /// 吸附引擎（移动/缩放时对齐到其他 item）。
   final SnapEngine snapEngine = SnapEngine();
@@ -1793,6 +1798,7 @@ class CanvasController extends ChangeNotifier {
     // 未决的 LOD 停稳定时器必须取消：它稍后会在**已 dispose** 的 notifier 上
     // 再通知一次（debug 下直接抛）。
     _lodSettleTimer?.cancel();
+    itemLayerCache.dispose();
     _lodSettleTimer = null;
     // 图片 item 持有的 ui.Image 是引擎侧资源，必须显式释放。
     for (final CanvasItem item in document.items) {

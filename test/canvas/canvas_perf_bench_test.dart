@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sinan/src/canvas/kernel/canvas_camera.dart';
 import 'package:sinan/src/canvas/kernel/canvas_document.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
+import 'package:sinan/src/canvas/kernel/canvas_item_cache.dart';
 import 'package:sinan/src/canvas/kernel/canvas_painters.dart';
 
 /// 画布**性能基准**（2026-09-19）。
@@ -115,6 +116,63 @@ void main() {
     }
     debugPrint('\n$out');
     // 只打印、不阈值断言——机器差异大；优化前后同一台机器对比即可。
+  });
+
+  // ── 真实生产路径：ItemPainter + CanvasItemLayerCache（2026-12-09） ──
+  // 上面那张表是"手写对照"；这里量的是生产代码本身：拖动 1 项（pinnedIds
+  // 指向它），其余项走缓存 Picture。key 命中后每帧只 drawPicture + 画 1 项。
+  test('真实路径：ItemPainter 开缓存后拖动单项的每帧成本', () {
+    final StringBuffer out = StringBuffer()
+      ..writeln('### 真实路径基准（ItemPainter + 缓存，中位数 μs）')
+      ..writeln('| item 数 | 无缓存（全量） | 有缓存（拖动 1 项） | 加速 |')
+      ..writeln('|---:|---:|---:|---:|');
+
+    final CanvasCamera camera = CanvasCamera(scale: 1);
+    for (final int count in const <int>[100, 500, 1000, 2000]) {
+      final List<CanvasItem> items = _docWithCards(count).items;
+      final Set<String> activeIds = <String>{items.first.id};
+
+      final int noCacheUs = _measureUs(() {
+        final ui.PictureRecorder rec = ui.PictureRecorder();
+        ItemPainter(
+          camera: camera,
+          items: items,
+          pinnedIds: activeIds,
+        ).paint(ui.Canvas(rec), viewport);
+        rec.endRecording().dispose();
+      });
+
+      final CanvasItemLayerCache cache = CanvasItemLayerCache();
+      // 预热：先录一次静态层（之后拖动帧都命中）。
+      final ui.PictureRecorder warm = ui.PictureRecorder();
+      ItemPainter(
+        camera: camera,
+        items: items,
+        pinnedIds: activeIds,
+        cache: cache,
+        contentStamp: 1,
+      ).paint(ui.Canvas(warm), viewport);
+      warm.endRecording().dispose();
+
+      final int cachedUs = _measureUs(() {
+        final ui.PictureRecorder rec = ui.PictureRecorder();
+        ItemPainter(
+          camera: camera,
+          items: items,
+          pinnedIds: activeIds,
+          cache: cache,
+          contentStamp: 1,
+        ).paint(ui.Canvas(rec), viewport);
+        rec.endRecording().dispose();
+      });
+      cache.dispose();
+
+      out.writeln(
+        '| $count | ${_fmt(noCacheUs)} | ${_fmt(cachedUs)} | '
+            '${(noCacheUs / cachedUs).toStringAsFixed(1)}× |',
+      );
+    }
+    debugPrint('\n$out');
   });
 }
 

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'canvas_ai.dart';
 import 'canvas_camera.dart';
+import 'canvas_item_cache.dart';
 import 'canvas_edge.dart';
 import 'canvas_item.dart';
 import 'canvas_palette.dart';
@@ -111,6 +112,8 @@ class ItemPainter extends CustomPainter {
     this.lodScale,
     this.pinnedIds = const <String>{},
     this.stamp = 0,
+    this.cache,
+    this.contentStamp = 0,
   });
 
   /// LOD 阈值：item 的**屏幕短边**（世界短边 × 缩放）小于它就改用代理绘制。
@@ -167,56 +170,114 @@ class ItemPainter extends CustomPainter {
   /// 都是**就地**改的，只有它能判定"这一帧与上一帧不同"。
   final int stamp;
 
+  /// 静态层 Picture 缓存（跨 painter 实例存活，见 `CanvasItemLayerCache`）。
+  /// null = 不缓存（导出 / AI 栅格化、单测的静态绘制路径）。
+  final CanvasItemLayerCache? cache;
+
+  /// 文档的命令式版本号（增删/属性改）。缓存指纹的一部分。
+  final int contentStamp;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (items.isEmpty && edges.isEmpty) return;
+
+    // ── 静态层缓存：把"不在操作中"的 item 录成 Picture 复用 ──
+    // 活动项（选中/编辑）就地改 rect，必须每帧现画；其余 item 在拖动期间
+    // 完全不变 ⇒ 指纹命中缓存，省掉 N-1 次逐项 paint 调用。
+    // 导出 / 无 cache 路径走原来的全量绘制。
+    final CanvasItemLayerCache? layerCache = cache;
+    if (layerCache == null) {
+      _paintAll(canvas, size);
+      return;
+    }
+    final List<CanvasItem> staticItems = <CanvasItem>[
+      for (final CanvasItem item in items)
+        if (!pinnedIds.contains(item.id)) item,
+    ];
+    final List<CanvasItem> activeItems = <CanvasItem>[
+      for (final CanvasItem item in items)
+        if (pinnedIds.contains(item.id)) item,
+    ];
+    final String key = _staticKey(staticItems);
+    final ui.Picture staticPicture = layerCache.staticPicture(key, () {
+      final ui.PictureRecorder rec = ui.PictureRecorder();
+      final ui.Canvas recCanvas = ui.Canvas(rec);
+      _paintItemList(recCanvas, staticItems);
+      return rec.endRecording();
+    });
+
     canvas.save();
     canvas.translate(camera.translation.dx, camera.translation.dy);
     canvas.scale(camera.scale);
     // 连线**先画**：它连的两端是卡片，端点被卡片盖住才自然（也避免线压在字上）。
-    if (edges.isNotEmpty) {
-      final Paint edgePaint = Paint()
-        ..color = inkColor.withValues(alpha: 0.55)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
-        ..strokeCap = StrokeCap.round;
-      // 箭头同色填充（缺口2：让"从哪连到哪"可见）。落在端口外侧，不被卡片盖住。
-      final Paint arrowPaint = Paint()
-        ..color = inkColor.withValues(alpha: 0.55)
-        ..style = PaintingStyle.fill;
-      for (final EdgeGeometry edge in edges) {
-        canvas.drawPath(edge.path(), edgePaint);
-        // 起点 / 终点各自按形状画标记（箭头/圆点/菱形/无）。`none` 返回空路径，
-        // drawPath 是 no-op，无副作用。默认"起点无、终点箭头"与旧观感一致。
-        if (edge.startShape != EdgeEndpointShape.none) {
-          canvas.drawPath(edge.startMarkerPath(), arrowPaint);
-        }
-        if (edge.endShape != EdgeEndpointShape.none) {
-          canvas.drawPath(edge.endMarkerPath(), arrowPaint);
-        }
+    // 连线端点现算（binding），拖动卡片时必须每帧重画 ⇒ 不进静态缓存。
+    _paintEdges(canvas);
+
+    // 静态层：世界坐标录制的 Picture，套同一相机变换后一次 drawPicture。
+    canvas.drawPicture(staticPicture);
+    // 活动项（选中/编辑/拖拽）：每帧现画，且画在静态层之上——tldraw 口径
+    // 「正在操作的东西在最上层」；它们就地改 rect，绝不能进缓存。
+    _paintItemList(canvas, activeItems);
+    canvas.restore();
+
+    // 过期标记：屏幕坐标，状态驱动，不进缓存。
+    _paintStale(canvas);
+  }
+
+  /// 无缓存路径（导出 / AI 栅格化 / 单测）：全量画，顺序与缓存路径一致。
+  void _paintAll(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.translate(camera.translation.dx, camera.translation.dy);
+    canvas.scale(camera.scale);
+    _paintEdges(canvas);
+    _paintItemList(canvas, items);
+    canvas.restore();
+    _paintStale(canvas);
+  }
+
+  void _paintEdges(Canvas canvas) {
+    if (edges.isEmpty) return;
+    final Paint edgePaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    // 箭头同色填充（缺口2：让"从哪连到哪"可见）。落在端口外侧，不被卡片盖住。
+    final Paint arrowPaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.55)
+      ..style = PaintingStyle.fill;
+    for (final EdgeGeometry edge in edges) {
+      canvas.drawPath(edge.path(), edgePaint);
+      if (edge.startShape != EdgeEndpointShape.none) {
+        canvas.drawPath(edge.startMarkerPath(), arrowPaint);
+      }
+      if (edge.endShape != EdgeEndpointShape.none) {
+        canvas.drawPath(edge.endMarkerPath(), arrowPaint);
       }
     }
-    // 分组框是**容器**，必须画在成员**下方**：先画 group 类型、再画其余，
-    // 两组各自仍保持原 z 序（itemOrder 已保证内部顺序）。否则框会被自己的
-    // 成员盖住、看不出"框住了一组"。
+  }
+
+  /// 画一组 item（**世界坐标**，调用方已套相机变换）。分组框先画、成员后画。
+  void _paintItemList(Canvas canvas, List<CanvasItem> group) {
+    if (group.isEmpty) return;
+    // 分组框是容器，必须画在成员下方；两组各自保持原 z 序。
     final List<CanvasItem> ordered = <CanvasItem>[
-      for (final CanvasItem item in items)
+      for (final CanvasItem item in group)
         if (item is CanvasGroupItem) item,
-      for (final CanvasItem item in items)
+      for (final CanvasItem item in group)
         if (item is! CanvasGroupItem) item,
     ];
     for (final CanvasItem item in ordered) {
-      // LOD：小到看不清的 item 只画身份色块，**先于** onImageMissing 返回 ⇒
-      // 缩小时不会为满屏图片触发整图解码（放大回来自动恢复，见类文档）。
       if (_isProxy(item)) {
         _paintProxy(canvas, item, _slotColorOf(item));
         continue;
       }
       if (item is ImageItem && !item.loaded) {
         onImageMissing?.call(item);
+        // 图片解码完成会 requestRepaint，但 document.revision 不变 ⇒
+        // 缓存 key 不变会永远显示占位框。主动失效，等解码后重录。
+        cache?.invalidate();
       }
-      // 逐 item 绕自身中心旋转绘制（rect 保持轴对齐本地坐标，旋转只在此处）。
-      // 语义色槽位在这里**统一解析**（卡片/思维导图会用它，其余子类忽略）。
       final Color? slot = _slotColorOf(item);
       if (item.angle == 0) {
         item.paint(canvas, ink: inkColor, slotColor: slot);
@@ -230,15 +291,13 @@ class ItemPainter extends CustomPainter {
         canvas.restore();
       }
     }
-    canvas.restore();
+  }
 
-    // 过期标记：画在**屏幕坐标**下（虚线节拍与线宽不随缩放变化，否则放大后
-    // 边框会变成一条实线）。它描述的是 item 自身状态，所以留在内容层而非浮层。
+  void _paintStale(Canvas canvas) {
     final Color? stale = staleColor;
     if (stale == null) return;
     for (final CanvasItem item in items) {
       if (item is! AiImageItem || item.gen.status != GenStatus.stale) continue;
-      // 同一个 LOD 判据：小到看不见时，虚线框也只是噪声（还要几十条 drawLine）。
       if (_isProxy(item)) continue;
       final Rect box = Rect.fromPoints(
         camera.worldToScreen(item.bounds.topLeft),
@@ -246,6 +305,41 @@ class ItemPainter extends CustomPainter {
       );
       _drawStaleMarker(canvas, box, stale);
     }
+  }
+
+  /// 静态层缓存指纹：命令式版本号 + 视觉参数 + 每项的可视几何。
+  ///
+  /// 用 `contentStamp`（document.revision）而非 `stamp`（每次 notify +1）——
+  /// 后者拖动时每帧变，会让缓存永远失效。就地改 rect 的项都在 pinnedIds
+  /// 里、已从静态集排除，所以静态集的 rect 在这一批帧里稳定。
+  String _staticKey(List<CanvasItem> staticItems) {
+    final StringBuffer key = StringBuffer()
+      ..write(contentStamp)
+      ..write('|')
+      ..write(inkColor.toARGB32().toRadixString(16))
+      ..write('|')
+      ..write(staleColor?.toARGB32().toRadixString(16) ?? '-')
+      ..write('|')
+      ..write(lod)
+      ..write('|')
+      ..write((lodScale ?? camera.scale).toStringAsFixed(3))
+      ..write('|');
+    for (final CanvasItem item in staticItems) {
+      key
+        ..write(item.id)
+        ..write(':')
+        ..write(item.rect.left.toStringAsFixed(2))
+        ..write(',')
+        ..write(item.rect.top.toStringAsFixed(2))
+        ..write(',')
+        ..write(item.rect.width.toStringAsFixed(2))
+        ..write(',')
+        ..write(item.rect.height.toStringAsFixed(2))
+        ..write(',')
+        ..write(item.angle.toStringAsFixed(3))
+        ..write(';');
+    }
+    return key.toString();
   }
 
   /// 该 item 这一帧是否走 **LOD 代理**（见类文档）。

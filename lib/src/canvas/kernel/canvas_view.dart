@@ -200,6 +200,9 @@ class _CanvasViewState extends State<CanvasView> {
                                   controller.camera.visibleWorld(size),
                                 ),
                                 stamp: controller.repaintStamp,
+                                // 静态层 Picture 缓存（拖动单项时其余不重绘）。
+                                cache: controller.itemLayerCache,
+                                contentStamp: controller.document.revision,
                                 staleColor: widget.staleColor,
                                 // 懒加载图片：解码完成后下一帧重建重绘，占位框先顶着。
                                 onImageMissing: (ImageItem item) {
