@@ -108,7 +108,7 @@ allowed-tools: Read,Write,Bash
 
 - `ItemPainter` 把非活动 item 录成 `ui.Picture` 复用（`CanvasItemLayerCache` 挂 controller 上跨 painter 实例存活），选中/编辑项每帧现画且在最上层；连线端点现算、stale 标记每帧画，**都不进缓存**。导出/AI 栅格化不传 cache ⇒ 全保真不变。
 - **Key 绝不能用 `repaintStamp`**：它每次 notify +1、拖动时每帧变 ⇒ 缓存永远失效。改用 `document.revision` + 静态项 id/rect/angle + 主题色 + LOD 判据。活动项从静态集排除后其 rect 变化不影响 key。
-- **图片未加载必须主动 invalidate**：解码完成只 `requestRepaint`（revision 不变），否则占位框被永久缓存。
+- **图片未加载：把 loaded 纳入 key，绝不在录制回调里 invalidate**：解码完成只 `requestRepaint`（revision 不变），所以 key 必须含 `ImageItem.loaded` 才能下一帧失配重录。若图省事在 `_paintItemList` 里 `cache.invalidate()`，而该分支正好在 `staticPicture` 的 build 回调内执行 ⇒ 同一张 Picture 被二次 dispose，实机 `flutter run` 立即崩（已踩，2026-12-09）。`staticPicture` 换 key 时也要先 `_picture = null` 再 dispose，防御二次释放。
 - 真实路径实测（非理论对照）：100 项 1.0×、500 项 1.8×、1000/2000 项 2.1×。小画布（<300 项）缓存无收益。
 - **测试坑**：`picture.toImage` 在 flutter test 里做两次会挂死（曾挂 10 分钟）。缓存正确性用 `cache.debugPicture` 身份 + key 结构断言，**不要栅格化对比**。
 
