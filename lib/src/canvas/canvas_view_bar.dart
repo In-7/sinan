@@ -99,52 +99,86 @@ class CanvasViewBar extends StatelessWidget {
               onPressed: controller.fitToContent,
             ),
             if (onExport != null || onExportBundle != null || onImport != null)
-              PopupMenuButton<String>(
-                tooltip: '更多',
-                icon: const tabler.Dots(
-                  height: Tokens.iconSm,
-                  width: Tokens.iconSm,
-                  strokeWidth: Tokens.iconStroke,
-                ),
-                iconSize: Tokens.iconSm,
-                padding: EdgeInsets.zero,
-                position: PopupMenuPosition.over,
-                onSelected: (String v) {
-                  switch (v) {
-                    case 'png':
-                      onExport?.call();
-                    case 'bundle':
-                      onExportBundle?.call();
-                    case 'import':
-                      // 导入是异步且自带结果提示，这里只需发起。
-                      unawaited(onImport?.call() ?? Future<void>.value());
-                  }
-                },
-                itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-                  if (onExport != null)
-                    const PopupMenuItem<String>(
-                      value: 'png',
-                      child: Text('导出 PNG'),
-                    ),
-                  if (onExportBundle != null)
-                    const PopupMenuItem<String>(
-                      value: 'bundle',
-                      child: Text('导出画布文件（含图片）'),
-                    ),
-                  if (onImport != null) ...<PopupMenuEntry<String>>[
-                    const PopupMenuDivider(),
-                    const PopupMenuItem<String>(
-                      value: 'import',
-                      child: Text('导入画布文件（替换当前）'),
-                    ),
-                  ],
-                ],
+              _MoreMenuButton(
+                onExport: onExport,
+                onExportBundle: onExportBundle,
+                onImport: onImport,
               ),
           ],
         ),
       ),
     );
   }
+}
+
+/// 右下角「更多」菜单（导出 PNG / 画布文件 / 导入）。
+///
+/// ⚠️ 不用 `PopupMenuButton(position: over)`（2026-12-10 用户实报"面板盖住按钮"）：
+/// `over` 的顶边对齐按钮**顶边**、菜单往下画 ⇒ 整块盖在按钮上；`under` 又会在
+/// 屏幕底部溢出。改用 `showMenu` + 按钮 RenderBox 的零高度矩形——route 会把
+/// 菜单钳进屏幕、自动向上展开，底边贴按钮顶边。与右键菜单同一范式。
+class _MoreMenuButton extends StatelessWidget {
+  const _MoreMenuButton({
+    required this.onExport,
+    required this.onExportBundle,
+    required this.onImport,
+  });
+
+  final VoidCallback? onExport;
+  final VoidCallback? onExportBundle;
+  final Future<void> Function()? onImport;
+
+  Future<void> _open(BuildContext context) async {
+    final RenderBox button = context.findRenderObject()! as RenderBox;
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final Offset topLeft = button.localToGlobal(Offset.zero, ancestor: overlay);
+    final String? action = await showMenu<String>(
+      context: context,
+      // 零高度矩形锚在按钮顶边 ⇒ route 的 _fitInsideScreen 把菜单抬到按钮上方。
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(topLeft, topLeft),
+        Offset.zero & overlay.size,
+      ),
+      items: <PopupMenuEntry<String>>[
+        if (onExport != null)
+          const PopupMenuItem<String>(value: 'png', child: Text('导出 PNG')),
+        if (onExportBundle != null)
+          const PopupMenuItem<String>(
+            value: 'bundle',
+            child: Text('导出画布文件（含图片）'),
+          ),
+        if (onImport != null) ...<PopupMenuEntry<String>>[
+          const PopupMenuDivider(),
+          const PopupMenuItem<String>(
+            value: 'import',
+            child: Text('导入画布文件（替换当前）'),
+          ),
+        ],
+      ],
+    );
+    if (action == null) return;
+    switch (action) {
+      case 'png':
+        onExport?.call();
+      case 'bundle':
+        onExportBundle?.call();
+      case 'import':
+        unawaited(onImport?.call() ?? Future<void>.value());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FocusRingIconButton(
+    tooltip: '更多',
+    borderRadius: BorderRadius.circular(Tokens.radiusSm),
+    onPressed: () => unawaited(_open(context)),
+    icon: const tabler.Dots(
+      height: Tokens.iconSm,
+      width: Tokens.iconSm,
+      strokeWidth: Tokens.iconStroke,
+    ),
+  );
 }
 
 /// 缩放倍数徽标：点一下回到 100%。
