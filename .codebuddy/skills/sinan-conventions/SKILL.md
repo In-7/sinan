@@ -112,6 +112,12 @@ allowed-tools: Read,Write,Bash
 - 真实路径实测（非理论对照）：100 项 1.0×、500 项 1.8×、1000/2000 项 2.1×。小画布（<300 项）缓存无收益。
 - **测试坑**：`picture.toImage` 在 flutter test 里做两次会挂死（曾挂 10 分钟）。缓存正确性用 `cache.debugPicture` 身份 + key 结构断言，**不要栅格化对比**。
 
+### 5.1.3d 适应内容 / 缩放焦点口径（2026-12-10 对标定稿）
+
+- **缩放焦点两条路**：滚轮以鼠标为中心（`onPointerSignal` → `camera.zoomAt(event.localPosition, …)`）；右下角 −/+ 按钮以**视口中心**为焦点（`zoomBy` 不传 focal → `_viewport.center` 回退）。用户确认此行为定稿，**别改成"最后指针位置"**——按钮区域的 hitTest 不含画布 Listener（实测 Stack 上层按钮命中后下层 opaque Listener 不参与）。倍数徽标 `resetZoom` 也以视口中心为基准。
+- **fitToContent 三条口径**（对标 tldraw 官方 Camera 文档 + Miro）：① 只缩不放（`camera.fit(..., maxScale: camera.scale)` = tldraw `targetZoom: 1`）；② inset = `min(128, 视口宽×0.28)`（tldraw 官方，取代写死 24px）；③ bounds 排除 `CanvasGroupItem`（group 是容器不是内容，别让大空框缩成蚂蚁）。注意 `document.bounds` getter 不动（AI mask 等其他调用方要完整 bounds），在 controller 里单独算。
+- **"迷路定位"不靠 fit**：标杆都用结构导航（Miro Frames 面板、Obsidian `Jump to group`、Heptabase Section、tldraw `z`+Shift 视口刷子）；Figma 的 fit 在内容分散时也被吐槽不可读。本项目已有 `focusItem()`（搜索"带我去看"），将来加"跳转到"入口复用它，别试图让 fit 承担定位职责。
+
 ### 5.1.4 Widget 测试：搭台要像真机
 
 - 测坐标/菜单必须有**父布局偏移**（侧栏 280 + 标题栏 60），否则 global/local 混用测不出来。
