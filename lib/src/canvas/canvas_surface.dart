@@ -294,6 +294,33 @@ class _CanvasSurfaceState extends State<CanvasSurface> {
 /// 只有恰好选中一张卡片、且宿主提供了 [onSendCardToDocument] 时才显示；否则渲染成空。
 /// 按下时：先让控制器把卡片从内存摘除（[CanvasController.detachSelectedCard]，
 /// 顺带触发画布防抖保存），再把它的 `blockId` 交给宿主真正落进文档块树。
+/// 「编辑」按钮（2026-12-10）：只在单选一个**有文本编辑能力**的对象时出现。
+/// 按 CanvasItem.textEdit 能力判断，不按 `is CardItem || is MindMapItem`——
+/// 右键菜单的「编辑」也走同一条路径，这里只是把它提到选中态第一层。
+class _EditSelectionButton extends StatelessWidget {
+  const _EditSelectionButton({required this.controller});
+
+  final CanvasController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<CanvasItem> selected = controller.selectedItems;
+    if (selected.length != 1 ||
+        selected.single.textEdit == CanvasTextEditKind.none) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      icon: const tabler.Pencil(
+        height: Tokens.iconMd,
+        width: Tokens.iconMd,
+        strokeWidth: 1.5,
+      ),
+      tooltip: '编辑（再点一次 / Enter）',
+      onPressed: controller.beginEditOfSelection,
+    );
+  }
+}
+
 class _SendCardToDocumentButton extends StatelessWidget {
   const _SendCardToDocumentButton({
     required this.controller,
@@ -447,6 +474,8 @@ class _CanvasContextBar extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
+                  // 编辑：单选有文本编辑能力的对象时显示（按 textEdit 能力）。
+                  _EditSelectionButton(controller: controller),
                   // 图形属性：只在选中形状时出现（内部自判，未选中时渲染成空）。
                   CanvasShapeButton(controller: controller),
                   // 语义色：只在选中卡片 / 思维导图时出现（内部自判）。
