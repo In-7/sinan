@@ -65,6 +65,12 @@ void main() {
       greaterThan(20),
       reason: '菜单整体应浮在按钮上方，不贴屏幕底部',
     );
+    // 也不能上抬过头——菜单底边应紧贴按钮顶边（常规悬浮菜单，间距 < 15px）。
+    expect(
+      buttonRect.top - lastRect.bottom,
+      lessThan(15),
+      reason: '菜单应挨着按钮上方，不能留大缝',
+    );
     c.dispose();
   });
 }

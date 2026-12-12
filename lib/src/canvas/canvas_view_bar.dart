@@ -161,8 +161,12 @@ class _MoreMenuButton extends StatelessWidget {
         ),
       ],
     ];
+    // ⚠️ 必须分别数 item / divider：divider 也在 items 列表里，若用
+    // items.length * _itemHeight 会把 divider 当 40px 项多算一次（实测多算
+    // 40px ⇒ 菜单上抬过头、与按钮间留一道大缝）。
+    final int itemCount = items.whereType<PopupMenuItem<String>>().length;
     final int dividers = items.whereType<PopupMenuDivider>().length;
-    final double menuHeight = items.length * _itemHeight + dividers * _dividerHeight;
+    final double menuHeight = itemCount * _itemHeight + dividers * _dividerHeight;
 
     final String? action = await showMenu<String>(
       context: context,
