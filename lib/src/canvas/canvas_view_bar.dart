@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
 import '../theme/app_float_surface.dart';
+import '../theme/app_popover.dart';
 import '../theme/focus_ring.dart';
 import '../theme/tokens.dart';
 import 'kernel/canvas_controller.dart';
@@ -113,10 +114,9 @@ class CanvasViewBar extends StatelessWidget {
 
 /// 右下角「更多」菜单（导出 PNG / 画布文件 / 导入）。
 ///
-/// ⚠️ 不用 `PopupMenuButton(position: over)`（2026-12-10 用户实报"面板盖住按钮"）：
-/// `over` 的顶边对齐按钮**顶边**、菜单往下画 ⇒ 整块盖在按钮上；`under` 又会在
-/// 屏幕底部溢出。改用 `showMenu` + 按钮 RenderBox 的零高度矩形——route 会把
-/// 菜单钳进屏幕、自动向上展开，底边贴按钮顶边。与右键菜单同一范式。
+/// 用项目现成的 [AppPopover]（`above: true`）：锚定、点外关闭、Esc、焦点环
+/// 全套都有，面板底边精确贴按钮顶边——不用像 PopupMenuButton/showMenu 那样
+/// 手动算菜单高度（divider 是否被当 item 算过一次，踩过两次位置坑）。
 class _MoreMenuButton extends StatelessWidget {
   const _MoreMenuButton({
     required this.onExport,
@@ -128,79 +128,80 @@ class _MoreMenuButton extends StatelessWidget {
   final VoidCallback? onExportBundle;
   final Future<void> Function()? onImport;
 
-  /// 菜单项高度（显式指定，供锚点上抬量精确计算）。
-  static const double _itemHeight = 40;
-  static const double _dividerHeight = 8;
-  static const double _gap = 6;
+  static const double _panelWidth = 190;
 
-  Future<void> _open(BuildContext context) async {
-    final RenderBox button = context.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final Offset topLeft = button.localToGlobal(Offset.zero, ancestor: overlay);
-
-    final List<PopupMenuEntry<String>> items = <PopupMenuEntry<String>>[
-      if (onExport != null)
-        const PopupMenuItem<String>(
-          value: 'png',
-          height: _itemHeight,
-          child: Text('导出 PNG'),
-        ),
-      if (onExportBundle != null)
-        const PopupMenuItem<String>(
-          value: 'bundle',
-          height: _itemHeight,
-          child: Text('导出画布文件（含图片）'),
-        ),
-      if (onImport != null) ...<PopupMenuEntry<String>>[
-        const PopupMenuDivider(height: _dividerHeight),
-        const PopupMenuItem<String>(
-          value: 'import',
-          height: _itemHeight,
-          child: Text('导入画布文件（替换当前）'),
+  Widget _item({
+    required BuildContext context,
+    required String label,
+    required VoidCallback onTap,
+    Widget? leadingDivider,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ?leadingDivider,
+        InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.spaceMd,
+              vertical: Tokens.spaceSm,
+            ),
+            child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+          ),
         ),
       ],
-    ];
-    // ⚠️ 必须分别数 item / divider：divider 也在 items 列表里，若用
-    // items.length * _itemHeight 会把 divider 当 40px 项多算一次（实测多算
-    // 40px ⇒ 菜单上抬过头、与按钮间留一道大缝）。
-    final int itemCount = items.whereType<PopupMenuItem<String>>().length;
-    final int dividers = items.whereType<PopupMenuDivider>().length;
-    final double menuHeight = itemCount * _itemHeight + dividers * _dividerHeight;
-
-    final String? action = await showMenu<String>(
-      context: context,
-      // showMenu 的 _fitInsideScreen 会把 y+菜单高度 超出屏幕的菜单推到贴底
-      // （bottom sheet 感）。把锚点上抬一整个菜单高 + 间距 ⇒ 既不被贴底钳制，
-      // 菜单底边又正好停在按钮顶边上方——桌面菜单的就位感。
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(topLeft.translate(0, -menuHeight - _gap), topLeft.translate(0, -menuHeight - _gap)),
-        Offset.zero & overlay.size,
-      ),
-      // 去掉默认 vertical 8px padding，menuHeight 才算得准。
-      menuPadding: EdgeInsets.zero,
-      items: items,
     );
-    if (action == null) return;
-    switch (action) {
-      case 'png':
-        onExport?.call();
-      case 'bundle':
-        onExportBundle?.call();
-      case 'import':
-        unawaited(onImport?.call() ?? Future<void>.value());
-    }
   }
 
   @override
-  Widget build(BuildContext context) => FocusRingIconButton(
-    tooltip: '更多',
-    borderRadius: BorderRadius.circular(Tokens.radiusSm),
-    onPressed: () => unawaited(_open(context)),
-    icon: const tabler.Dots(
-      height: Tokens.iconSm,
-      width: Tokens.iconSm,
-      strokeWidth: Tokens.iconStroke,
+  Widget build(BuildContext context) => AppPopover(
+    above: true,
+    panelWidth: _panelWidth,
+    anchorBuilder: (context, toggle, isOpen) => FocusRingIconButton(
+      tooltip: '更多',
+      isSelected: isOpen,
+      borderRadius: BorderRadius.circular(Tokens.radiusSm),
+      onPressed: toggle,
+      icon: const tabler.Dots(
+        height: Tokens.iconSm,
+        width: Tokens.iconSm,
+        strokeWidth: Tokens.iconStroke,
+      ),
+    ),
+    builder: (context, close) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (onExport != null)
+          _item(
+            context: context,
+            label: '导出 PNG',
+            onTap: () {
+              close();
+              onExport!();
+            },
+          ),
+        if (onExportBundle != null)
+          _item(
+            context: context,
+            label: '导出画布文件（含图片）',
+            onTap: () {
+              close();
+              onExportBundle!();
+            },
+          ),
+        if (onImport != null)
+          _item(
+            context: context,
+            label: '导入画布文件（替换当前）',
+            leadingDivider: const Divider(height: 1, thickness: 1),
+            onTap: () {
+              close();
+              unawaited(onImport!());
+            },
+          ),
+      ],
     ),
   );
 }

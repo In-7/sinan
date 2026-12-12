@@ -31,6 +31,7 @@ class AppPopover extends StatefulWidget {
     required this.builder,
     required this.panelWidth,
     this.blur = false,
+    this.above = false,
   });
 
   /// **磨砂档**：面板底色转半透明（[AppTheme.menuFill]）并在面板矩形内做局部模糊
@@ -49,6 +50,10 @@ class AppPopover extends StatefulWidget {
   /// 面板固定宽度：定位要在**知道宽度**时才能把面板钳进屏幕内，否则靠右的
   /// 工具条弹面板会溢出窗口。
   final double panelWidth;
+
+  /// 面板向**上**弹（底边贴锚点顶边），缺省向下。
+  /// 画布右下角的工具组贴近屏幕底，向下会溢出 ⇒ 用它。
+  final bool above;
 
   @override
   State<AppPopover> createState() => _AppPopoverState();
@@ -107,8 +112,13 @@ class _AppPopoverState extends State<AppPopover> {
 
     return Positioned(
       left: left,
-      // 落在按钮下方一档间距处（与目录气泡同口径）。
-      top: anchor.bottom + Tokens.spaceXs,
+      // 缺省落在锚点下方一档间距；above ⇒ 面板底边贴锚点顶边上方一档。
+      // 用 bottom 而非猜面板高度：OverlayPortal 已量到面板尺寸，
+      // Positioned(bottom:) 会自然把面板底边钉在 anchor.top - space。
+      top: widget.above ? null : anchor.bottom + Tokens.spaceXs,
+      bottom: widget.above
+          ? info.overlaySize.height - anchor.top + Tokens.spaceXs
+          : null,
       child: TapRegion(
         groupId: _groupId,
         onTapOutside: (_) => _hide(),

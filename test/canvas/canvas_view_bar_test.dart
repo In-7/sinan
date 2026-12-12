@@ -5,10 +5,10 @@ import 'package:sinan/src/canvas/canvas_view_bar.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/theme/app_theme.dart';
 
-/// 右下角「更多」菜单弹出位置（2026-12-10）：必须落在按钮**上方**，
-/// 不能像 PopupMenuButton(position: over) 那样顶边对齐按钮顶边盖住按钮。
+/// 右下角「更多」菜单（AppPopover above）：面板在按钮**上方紧贴**、
+/// 不贴屏幕底、不盖按钮。用项目现成 AppPopover 而非手算菜单高度。
 void main() {
-  testWidgets('点「更多」：菜单整体在按钮上方，不盖按钮', (tester) async {
+  testWidgets('点「更多」：面板在按钮上方紧贴，不盖按钮不贴屏幕底', (tester) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -39,38 +39,37 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('导出 PNG'), findsOneWidget);
-    // 菜单矩形：从 PopupMenuItem 往上找它的 material 祖先容器。
-    final RenderBox menuBox = tester.renderObject<RenderBox>(
-      find.ancestor(
-        of: find.text('导出 PNG'),
-        matching: find.byType(PopupMenuItem<String>),
-      ),
+    // 面板根 = 三项菜单所在的 Column，取它的 rect。
+    final Finder panel = find.ancestor(
+      of: find.text('导出 PNG'),
+      matching: find.byType(Column),
     );
-    final Rect itemRect = menuBox.localToGlobal(Offset.zero) & menuBox.size;
+    final Rect panelRect = tester.getRect(panel.last);
+
+    // ① 不盖按钮：面板底边在按钮顶边之上（留 Tokens.spaceXs 间距）。
     expect(
-      itemRect.bottom,
+      panelRect.bottom,
       lessThanOrEqualTo(buttonRect.top + 1),
-      reason: '菜单必须整体在按钮上方，不能盖住按钮',
+      reason: '面板必须整体在按钮上方',
     );
-    // 最后一项（导入）也不能贴屏幕底部——否则就是移动端 bottom sheet 感。
-    final RenderBox lastItemBox = tester.renderObject<RenderBox>(
-      find.ancestor(
-        of: find.text('导入画布文件（替换当前）'),
-        matching: find.byType(PopupMenuItem<String>),
-      ),
-    );
-    final Rect lastRect = lastItemBox.localToGlobal(Offset.zero) & lastItemBox.size;
+    // ② 不贴屏幕底：面板整体浮着。
     expect(
-      tester.view.physicalSize.height / tester.view.devicePixelRatio - lastRect.bottom,
+      800 - panelRect.bottom,
       greaterThan(20),
-      reason: '菜单整体应浮在按钮上方，不贴屏幕底部',
+      reason: '面板不该贴屏幕底部（bottom sheet 感）',
     );
-    // 也不能上抬过头——菜单底边应紧贴按钮顶边（常规悬浮菜单，间距 < 15px）。
+    // ③ 紧贴：面板底边距按钮顶边 < 15px（不能上抬过头）。
     expect(
-      buttonRect.top - lastRect.bottom,
+      buttonRect.top - panelRect.bottom,
       lessThan(15),
-      reason: '菜单应挨着按钮上方，不能留大缝',
+      reason: '面板应挨着按钮上方',
     );
+
+    // 选完即关（AppPopover 契约）。
+    await tester.tap(find.text('导出 PNG'));
+    await tester.pumpAndSettle();
+    expect(find.text('导出 PNG'), findsNothing, reason: '选完菜单应收起');
+
     c.dispose();
   });
 }
