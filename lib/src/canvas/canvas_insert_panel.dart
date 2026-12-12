@@ -56,22 +56,19 @@ class CanvasInsertButton extends StatelessWidget {
             mainAxisSize: .min,
             crossAxisAlignment: .stretch,
             children: <Widget>[
+              // 按 CanvasItem 能力声明分组（2026-12-10）：库对象 → 画布对象
+              // → 几何装饰。新增组件按 linkTargetId/textEdit 归位即可。
+              const _SectionLabel('库对象 · 跨画布同步'),
               _MenuItem(
-                icon: const tabler.Square(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '矩形',
+                icon: const tabler.Note(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
+                label: '卡片',
                 onTap: () {
-                  controller.setShapeTool(CanvasShapeKind.rectangle);
+                  controller.insertBlock(CanvasInsertKind.card);
                   close();
                 },
               ),
-              _MenuItem(
-                icon: const tabler.Circle(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '椭圆',
-                onTap: () {
-                  controller.setShapeTool(CanvasShapeKind.ellipse);
-                  close();
-                },
-              ),
+              const Divider(height: 1, thickness: 1),
+              const _SectionLabel('画布对象'),
               _MenuItem(
                 icon: const tabler.Photo(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
                 label: '图片',
@@ -90,12 +87,61 @@ class CanvasInsertButton extends StatelessWidget {
                   close();
                 },
               ),
+              _MenuItem(
+                icon: const tabler.Dashboard(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
+                label: '分组框',
+                onTap: () {
+                  controller.insertBlock(CanvasInsertKind.group);
+                  close();
+                },
+              ),
+              const Divider(height: 1, thickness: 1),
+              const _SectionLabel('几何装饰'),
+              _MenuItem(
+                icon: const tabler.Square(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
+                label: '矩形（拖拽定尺寸）',
+                onTap: () {
+                  controller.setShapeTool(CanvasShapeKind.rectangle);
+                  close();
+                },
+              ),
+              _MenuItem(
+                icon: const tabler.Circle(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
+                label: '椭圆（拖拽定尺寸）',
+                onTap: () {
+                  controller.setShapeTool(CanvasShapeKind.ellipse);
+                  close();
+                },
+              ),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// 分组标题（按组件能力分类，2026-12-10）。
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      Tokens.spaceSm,
+      Tokens.spaceXs,
+      Tokens.spaceSm,
+      Tokens.spaceXxs,
+    ),
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
 }
 
 /// 浮层里的一行菜单项（图标 + 文字，整行可点）。
@@ -125,7 +171,13 @@ class _MenuItem extends StatelessWidget {
           children: <Widget>[
             icon,
             const SizedBox(width: Tokens.spaceSm),
-            Text(label, style: theme.textTheme.bodyMedium),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.bodyMedium,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
       ),
