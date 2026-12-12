@@ -116,9 +116,11 @@ class CanvasController extends ChangeNotifier {
 
   // ───────────────────────── 工具与笔刷状态 ─────────────────────────
 
-  /// 默认"抓手"（2026-11-22 极简直觉式交互）：一进画布就是拖动平移，
-  /// 符合"浏览优先"的心智模型（同 Google Maps / Figma）。
-  CanvasTool tool = CanvasTool.pan;
+  /// 默认"选择"（2026-12-10）：工具组精简为 选择/连线 后，默认必须落在一枚
+  /// 可见按钮上——否则进画布没有任何高亮，用户不知道当前在什么工具。
+  /// 行为不变：选择工具的待定按下超阈值即平移（定稿的"任意位置拖动=平移"），
+  /// 空格仍可临时切抓手（[spacePanning]）。
+  CanvasTool tool = CanvasTool.select;
 
   /// AI 生成提示词（由宿主页面绑定输入框设置；内核保持 Material-free）。
   String aiPrompt = '';

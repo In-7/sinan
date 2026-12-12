@@ -7,11 +7,12 @@ import 'canvas_ai_button.dart';
 import 'canvas_insert_panel.dart';
 import 'kernel/canvas_controller.dart';
 
-/// 画布**绘制工具组**（2026-11-22 简化：移除画笔/橡皮）。
+/// 画布**绘制工具组**（2026-12-10 按"无限关系输入图"定位再简化）。
 ///
-/// 只放"画什么"：选择 / 抓手 / 形状 / 连线 + 插入 / AI。
-/// 缩放属"看哪里"（右下视图组）、导出导入属"文件级"（右下"更多"菜单），
-/// 都不在这里——一条带里混三种语义会互相稀释。
+/// 只留**关系图的核心动作**：选择 / 连线 + 插入 / AI。
+/// - 抓手降级为空格临时态（默认任意位置拖动=平移，无需常驻按钮）；
+/// - 形状降级进「插入」面板（它是几何装饰，不与卡片/导图平级）。
+/// 缩放属"看哪里"（右下视图组）、导出导入属"文件级"（右下"更多"菜单）。
 ///
 /// 规格：按钮 [Tokens.toolbarButtonSize]（32，主操作档，比两端的 28 高一档），
 /// **方角** [Tokens.radiusSm]（与顶部两端的耳统一；不再用 M3 默认圆底，
@@ -85,9 +86,9 @@ class CanvasToolStrip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              // 极简直觉式（2026-11-22）：选择 → 抓手 → 形状 → 连线。
-              // 组内留白 8（2026-12-01 用户实报"太挤"后补）：六枚 32 方块原本
-              // 两两 0 隔贴死，hover 热区连成一片；8 后热区彻底分开。
+              // 关系图核心两动作：选择 / 连线。抓手=空格临时态、形状=插入面板。
+              // 组内留白 8（2026-12-01 用户实报"太挤"后补）：贴死的方块热区
+              // 会连成一片；8 后彻底分开。
               toolButton(
                 CanvasTool.select,
                 const tabler.Mouse(
@@ -96,26 +97,6 @@ class CanvasToolStrip extends StatelessWidget {
                   strokeWidth: Tokens.iconStroke,
                 ),
                 '选择 / 框选',
-              ),
-              const SizedBox(width: Tokens.spaceSm),
-              toolButton(
-                CanvasTool.pan,
-                const tabler.HandStop(
-                  height: Tokens.iconMd,
-                  width: Tokens.iconMd,
-                  strokeWidth: Tokens.iconStroke,
-                ),
-                '抓手（空格）',
-              ),
-              const SizedBox(width: Tokens.spaceSm),
-              toolButton(
-                CanvasTool.shape,
-                const tabler.Square(
-                  height: Tokens.iconMd,
-                  width: Tokens.iconMd,
-                  strokeWidth: Tokens.iconStroke,
-                ),
-                '形状',
               ),
               const SizedBox(width: Tokens.spaceSm),
               toolButton(

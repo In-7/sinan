@@ -181,7 +181,8 @@ void main() {
       reason: '顶部带溢出（RenderFlex overflow）：按钮会被裁掉，用户点不到',
     );
     // 工具与两端按钮都仍在树上（滚动容器里也照常构建）。
-    expect(find.byTooltip('形状'), findsOneWidget);
+    // 形状工具已降级进「插入」面板（2026-12-10），顶部只留选择/连线。
+    expect(find.byTooltip('插入形状（按住拖拽定尺寸）/ 图片'), findsOneWidget);
     expect(find.byTooltip('缩小'), findsOneWidget);
     // 文件级动作用「更多」承载，不再挤在条上。
     expect(find.byTooltip('更多'), findsOneWidget);

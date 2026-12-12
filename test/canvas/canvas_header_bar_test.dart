@@ -166,8 +166,6 @@ void main() {
       find.byKey(const ValueKey<String>('canvas.ear.tags')),
     );
     final Rect select = rectOf('选择 / 框选');
-    final Rect pan = rectOf('抓手（空格）');
-    final Rect shape = rectOf('形状');
     final Rect connect = rectOf('连线（从一个 item 拖到另一个）');
     final Rect insert = rectOf('插入形状（按住拖拽定尺寸）/ 图片');
 
@@ -179,13 +177,11 @@ void main() {
       reason: '搜索│反链',
     );
     expect(tags.left - backlink.right, closeTo(Tokens.spaceSm, 1), reason: '反链│标签');
-    // 工具条组内同样 8（六枚 32 方块原 0 隔贴死，hover 连成一片）。
-    expect(pan.left - select.right, closeTo(Tokens.spaceSm, 1), reason: '选择│抓手');
-    expect(shape.left - pan.right, closeTo(Tokens.spaceSm, 1), reason: '抓手│形状');
+    // 工具条组内同样 8（2026-12-10 精简为 选择│连线 两枚）。
     expect(
-      connect.left - shape.right,
+      connect.left - select.right,
       closeTo(Tokens.spaceSm, 1),
-      reason: '形状│连线',
+      reason: '选择│连线',
     );
 
     // 组间 16（VerticalDivider 宽 16：线两侧各 ≈7.5 ≈ 组内，线浮在缝里）：
