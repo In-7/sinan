@@ -118,6 +118,13 @@ allowed-tools: Read,Write,Bash
 - **fitToContent 三条口径**（对标 tldraw 官方 Camera 文档 + Miro）：① 只缩不放（`camera.fit(..., maxScale: camera.scale)` = tldraw `targetZoom: 1`）；② inset = `min(128, 视口宽×0.28)`（tldraw 官方，取代写死 24px）；③ bounds 排除 `CanvasGroupItem`（group 是容器不是内容，别让大空框缩成蚂蚁）。注意 `document.bounds` getter 不动（AI mask 等其他调用方要完整 bounds），在 controller 里单独算。
 - **"迷路定位"不靠 fit**：标杆都用结构导航（Miro Frames 面板、Obsidian `Jump to group`、Heptabase Section、tldraw `z`+Shift 视口刷子）；Figma 的 fit 在内容分散时也被吐槽不可读。本项目已有 `focusItem()`（搜索"带我去看"），将来加"跳转到"入口复用它，别试图让 fit 承担定位职责。
 
+### 5.1.3f 组件能力声明（2026-12-10，标杆校准定稿）
+
+- `CanvasItem` 四项能力，沿用已有 `colorSlot` 的**基类默认 + 支持的子类覆写**范式：`linkTargetId`（库身份，只 CardItem = blockId）、`canBind`（默认 true）、`canResize`（默认 true）、`textEdit`（enum none/card/mindNode，整卡文本与导图节点级编辑形态不同，不能合成 bool）。UI/连线/编辑层按能力判断，别写新的 `is CardItem || is MindMapItem`。
+- **刻意不做 canGroup**：`groupId` 是基类数据属性（所有 item 都有）；标杆的组是几何归属（tldraw/Obsidian 按包围盒）不是能力位。
+- 连线库身份统一走 `linkTargetId`——已从 controller/document 的 6 处 `is CardItem ? blockId : ''` 收敛；新代码要取"库对象 id"一律用它，别再散写类型判断。
+- 标杆依据：Heptabase Card Library（白板不拥有卡片）、tldraw `canBind`/`canResize` per-shape、FigJam 逐类型 resize 表、Obsidian `file` 节点有库身份而 `text` 没有。
+
 ### 5.1.3e 浮层菜单一律用 AppPopover（2026-12-10 定）
 
 - 项目现成 `AppPopover`（anchorBuilder/builder/panelWidth，已有锚定 + 点外关闭 + Esc + 焦点环 + `isSelected` 开合态）覆盖所有"锚点旁浮出面板"场景，全仓 8 处在用。**别再造 `PopupMenuButton` / `showMenu` 手算位置**——右下角「更多」踩过两轮：`position:over` 盖按钮 → showMenu 贴屏幕底 → 手算高度把 divider 当 item 多算 40px 留大缝。
