@@ -118,6 +118,12 @@ allowed-tools: Read,Write,Bash
 - **fitToContent 三条口径**（对标 tldraw 官方 Camera 文档 + Miro）：① 只缩不放（`camera.fit(..., maxScale: camera.scale)` = tldraw `targetZoom: 1`）；② inset = `min(128, 视口宽×0.28)`（tldraw 官方，取代写死 24px）；③ bounds 排除 `CanvasGroupItem`（group 是容器不是内容，别让大空框缩成蚂蚁）。注意 `document.bounds` getter 不动（AI mask 等其他调用方要完整 bounds），在 controller 里单独算。
 - **"迷路定位"不靠 fit**：标杆都用结构导航（Miro Frames 面板、Obsidian `Jump to group`、Heptabase Section、tldraw `z`+Shift 视口刷子）；Figma 的 fit 在内容分散时也被吐槽不可读。本项目已有 `focusItem()`（搜索"带我去看"），将来加"跳转到"入口复用它，别试图让 fit 承担定位职责。
 
+### 5.1.3e 浮层菜单一律用 AppPopover（2026-12-10 定）
+
+- 项目现成 `AppPopover`（anchorBuilder/builder/panelWidth，已有锚定 + 点外关闭 + Esc + 焦点环 + `isSelected` 开合态）覆盖所有"锚点旁浮出面板"场景，全仓 8 处在用。**别再造 `PopupMenuButton` / `showMenu` 手算位置**——右下角「更多」踩过两轮：`position:over` 盖按钮 → showMenu 贴屏幕底 → 手算高度把 divider 当 item 多算 40px 留大缝。
+- 靠近屏幕底/右的锚点传 `above: true`（2026-12-10 新增）：`Positioned(bottom: overlay.height - anchor.top + space)`，面板底边精确贴锚点顶边，间距 `Tokens.spaceXs`(4px)。默认 false 仍是向下，其它调用方零影响。
+- 面板内文字走 `TextTheme.bodyMedium`（13），别裸写 `fontSize: 13`——`token_leak_audit_test` 会红。
+
 ### 5.1.4 Widget 测试：搭台要像真机
 
 - 测坐标/菜单必须有**父布局偏移**（侧栏 280 + 标题栏 60），否则 global/local 混用测不出来。
