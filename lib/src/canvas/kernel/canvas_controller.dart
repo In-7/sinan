@@ -826,8 +826,8 @@ class CanvasController extends ChangeNotifier {
         CanvasEdge(
           fromItemId: source.id,
           toItemId: created.id,
-          fromId: source is CardItem ? source.blockId : '',
-          toId: created is CardItem ? (created as CardItem).blockId : '',
+          fromId: source.linkTargetId,
+          toId: created.linkTargetId,
           fromSide: req.fromSide,
           toSide: _oppositeSide(req.fromSide),
         ),
@@ -1395,12 +1395,8 @@ class CanvasController extends ChangeNotifier {
     final CanvasSide? side = _portAt(target.rect, world);
     final String? newFromItemId = isFrom ? target.id : edge.fromItemId;
     final String? newToItemId = isFrom ? edge.toItemId : target.id;
-    final String newFromBlockId = isFrom
-        ? (target is CardItem ? target.blockId : '')
-        : edge.fromId;
-    final String newToBlockId = isFrom
-        ? edge.toId
-        : (target is CardItem ? target.blockId : '');
+    final String newFromBlockId = isFrom ? target.linkTargetId : edge.fromId;
+    final String newToBlockId = isFrom ? edge.toId : target.linkTargetId;
     if (newFromItemId != null && newFromItemId == newToItemId) return; // 不许自连
     if (newFromBlockId.isNotEmpty && newFromBlockId == newToBlockId) return;
     // 换端点后若与既有边完全同向 ⇒ 放弃（与起拉去重同口径）。
@@ -1456,8 +1452,8 @@ class CanvasController extends ChangeNotifier {
       // 删除也只能删中其中一条（"看不见的重复"比"少一条"更糟）。
       final bool exists = document.edges.any(
         (CanvasEdge e) =>
-            (e.fromItemId == from.id || e.fromId == (from is CardItem ? from.blockId : '')) &&
-            (e.toItemId == to.id || e.toId == (to is CardItem ? to.blockId : '')),
+            (e.fromItemId == from.id || e.fromId == from.linkTargetId) &&
+            (e.toItemId == to.id || e.toId == to.linkTargetId),
       );
       if (!exists) {
         // 两端端口都由**操作位置**决定（缺口1：从哪边拉出、连到哪边）。
@@ -1465,9 +1461,9 @@ class CanvasController extends ChangeNotifier {
           CanvasEdge(
             fromItemId: from.id,
             toItemId: to.id,
-            // 兼容旧存档：CardItem 同时写 blockId
-            fromId: from is CardItem ? from.blockId : '',
-            toId: to is CardItem ? to.blockId : '',
+            // 兼容旧存档：CardItem 同时写 blockId（linkTargetId = 库对象身份）
+            fromId: from.linkTargetId,
+            toId: to.linkTargetId,
             fromSide: fromSide,
             toSide: _portAt(to.rect, world),
           ),

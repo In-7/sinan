@@ -177,7 +177,7 @@ class CanvasDocument {
     final Set<String> victimIds = <String>{
       for (final CanvasItem item in victims) item.id,
       for (final CanvasItem item in victims)
-        if (item is CardItem) item.blockId,
+        if (item.linkTargetId.isNotEmpty) item.linkTargetId,
     };
     final List<_IndexedEdge> cutEdges = <_IndexedEdge>[];
     for (int i = _edgeOrder.length - 1; i >= 0; i--) {

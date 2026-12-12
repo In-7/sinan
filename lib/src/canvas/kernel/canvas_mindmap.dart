@@ -190,6 +190,10 @@ class MindMapItem extends CanvasItem {
   @override
   CanvasColorSlot? colorSlot;
 
+  // 能力声明：导图文本是节点级的，不是整 item 一段。
+  @override
+  CanvasTextEditKind get textEdit => CanvasTextEditKind.mindNode;
+
   MindMapLayout? _layoutCache;
 
   /// 编辑态下隐藏文字的节点 id（浮层 TextField 接管绘制，避免两层文字叠加）。

@@ -70,6 +70,13 @@ String _pathOf(Object? raw, MediaResolver? media) {
 ///
 /// ## z 序
 /// item 画在笔迹**下方**（OneNote 口径：墨迹可以批注在图片上）。
+
+/// 文本编辑的形态（能力声明 [CanvasItem.textEdit] 的取值）。
+///
+/// 分开而非用 bool：卡片是整卡一段文本，导图是节点树里的一个节点——
+/// 编辑入口、浮层定位、提交路径都不同。
+enum CanvasTextEditKind { none, card, mindNode }
+
 abstract class CanvasItem {
   CanvasItem({
     String? id,
@@ -166,6 +173,27 @@ abstract class CanvasItem {
   /// **统一**的方式读写，不必到处都是 `is CardItem || is MindMapItem`。
   CanvasColorSlot? get colorSlot => null;
   set colorSlot(CanvasColorSlot? value) {}
+
+  // ───────────── 组件能力声明（2026-12-10，对标 Heptabase/tldraw/FigJam） ─────────────
+  // 沿用上面 colorSlot 的范式：基类给保守默认值，支持的子类覆写。
+  // 目的是让 UI / 连线 / 编辑层按**能力**判断，不按 `is CardItem || is MindMapItem`。
+
+  /// 库对象身份（跨画布复用的 id）。
+  /// 只有 [CardItem] 有（= blockId，对齐 Heptabase Card Library / Obsidian
+  /// file 节点 / FigJam component instance）；其余组件是画布本地对象，返回空。
+  /// 连线同时写 item.id（本地）与 linkTargetId（库，空则省略）——一处读语义。
+  String get linkTargetId => '';
+
+  /// 是否可被连线绑定。tldraw `canBind` 的对偶：默认所有组件可连；
+  /// 将来若分组框不可连，[CanvasGroupItem] 覆写 false 即可（UI 自动跟随）。
+  bool get canBind => true;
+
+  /// 是否可缩放。标杆都有 per-type 开关（tldraw `canResize`、FigJam 逐类型表、
+  /// Heptabase 卡片自动生长）——本项目当前全部可缩，默认 true 留口。
+  bool get canResize => true;
+
+  /// 文本编辑形态。Card 是整卡文本、MindMap 是节点级——形态不同不能合成 bool。
+  CanvasTextEditKind get textEdit => CanvasTextEditKind.none;
 
   /// 序列化为纯数据（不含 `ui.Image` 等运行时资源）。
   ///
@@ -590,6 +618,13 @@ class CardItem extends CanvasItem {
   /// 语义色槽位（覆盖基类的统一读写口）；`null` = 跟随主题墨色。
   @override
   CanvasColorSlot? colorSlot;
+
+  // 能力声明：卡片是唯一的库对象（blockId = Card Library 引用）。
+  @override
+  String get linkTargetId => blockId;
+
+  @override
+  CanvasTextEditKind get textEdit => CanvasTextEditKind.card;
 
   /// 排版缓存。平移 / 缩放**不会**让它失效——排版是在**世界坐标**下做的，
   /// 与相机无关；这正是敢缓存的原因（否则每帧几十张卡片都要重排一次）。
