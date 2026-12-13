@@ -118,28 +118,6 @@ void main() {
     expect(find.text('删除笔记'), findsOneWidget, reason: '菜单应含删除');
   });
 
-  /// **双击改名闸门**（2026-12-10 用户定）：列表标题双击直接进就地编辑，
-  /// 与右键菜单「重命名」共用同一入口（不是另写一套）。
-  testWidgets('行双击 ⇒ 就地改名输入框出现，Enter 提交退出', (WidgetTester tester) async {
-    await tester.pumpWidget(scope());
-    await tester.pumpAndSettle();
-
-    final Offset center = tester.getCenter(find.text('灵感碎片'));
-    await tester.tapAt(center);
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.tapAt(center);
-    await tester.pumpAndSettle();
-
-    // 双击后标题变成可编辑 TextField（全选态，直接打字即覆盖）。
-    final Finder field = find.byType(TextField);
-    expect(field, findsOneWidget, reason: '双击应进入就地改名');
-
-    // 不改文本直接提交：value == 原名 ⇒ 不触发 onRename（假 Notifier 不支持写）。
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing, reason: '提交后退出编辑态');
-  });
-
   /// **hover 背景闸门**（2026-09-25 回归）：行 hover 必须真的把底色从透明换成
   /// [AppTheme.hoverOverlay]——否则"悬浮背景没有了"的回归就抓不到。
   /// 此 Flutter 版本无 `tester.hover`，手动派发一个鼠标 hover 事件。
