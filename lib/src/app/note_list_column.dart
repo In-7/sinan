@@ -449,6 +449,8 @@ class _NoteListColumnState extends ConsumerState<NoteListColumn> {
                       onDelete: () => _trash(context, ref, n),
                       onToggleFavorite: () =>
                           ref.read(notesProvider.notifier).togglePromoted(n),
+                      onRename: (String title) =>
+                          unawaited(ref.read(notesProvider.notifier).saveTitle(n.id, title)),
                       // 归组（2026-11-29）：右键 / 「···」→「分组 ▸」。
                       // 单选语义只在 [_toggleGroup] 写一遍。
                       groups: groups,
@@ -1026,6 +1028,7 @@ class NoteListRow extends StatefulWidget {
     this.onNavigate,
     this.onDelete,
     this.onToggleFavorite,
+    this.onRename,
     this.groups = const <String>[],
     this.onToggleGroup,
     this.onCreateGroup,
@@ -1058,6 +1061,9 @@ class NoteListRow extends StatefulWidget {
   /// 见 `NoteStore.allNotes` 的 ORDER BY）。
   final VoidCallback? onToggleFavorite;
 
+  /// 就地改名（双击标题 / 右键「重命名」→ TextField → 提交，父层落库）。
+  final ValueChanged<String>? onRename;
+
   /// 分组名单（内置三项 + 用户自建）。空 ⇒ 菜单里不出「分组 ▸」。
   /// 顺序 = 日历左列那套「最近使用 → 条数 → 名称」，两处口径一致。
   final List<String> groups;
@@ -1071,7 +1077,10 @@ class NoteListRow extends StatefulWidget {
 
   /// 没有任何条目动作 ⇒ 本行**没有菜单**（「···」不出现、右键不响应）。
   bool get _hasMenu =>
-      onDelete != null || onToggleFavorite != null || onToggleGroup != null;
+      onDelete != null ||
+      onToggleFavorite != null ||
+      onToggleGroup != null ||
+      onRename != null;
 
   @override
   State<NoteListRow> createState() => _NoteListRowState();
@@ -1093,6 +1102,13 @@ class _NoteListRowState extends State<NoteListRow> {
   bool _menuOpen = false;
   final FocusNode _focus = FocusNode();
 
+  // 就地改名（2026-12-10）：双击标题 / 右键「重命名」进编辑态，
+  // 提交走父层 onRename（notesProvider.saveTitle，含文件名镜像）。
+  bool _renaming = false;
+  final TextEditingController _renameController = TextEditingController();
+  final FocusNode _renameFocus = FocusNode();
+  DateTime? _lastTapAt;
+
   /// 条目菜单的控制器（[MenuAnchor] 自己建的那枚也行，但右键要"在指针处开"，
   /// 必须由外部调 `open(position:)` ⇒ 自己持有一枚）。
   final MenuController _menu = MenuController();
@@ -1106,9 +1122,56 @@ class _NoteListRowState extends State<NoteListRow> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    _renameFocus.addListener(_onRenameFocusChanged);
+  }
+
+  void _onRenameFocusChanged() {
+    if (!_renameFocus.hasFocus && _renaming) _commitRename();
+  }
+
+  @override
   void dispose() {
+    _renameFocus.removeListener(_onRenameFocusChanged);
+    _renameFocus.dispose();
+    _renameController.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _startRename() {
+    if (widget.onRename == null) return;
+    final String title = widget.note.title;
+    _renameController
+      ..text = title
+      ..selection = TextSelection(baseOffset: 0, extentOffset: title.length);
+    if (mounted) setState(() => _renaming = true);
+    // 菜单刚 pop、焦点还在路由上 ⇒ 帧末再抢焦点（同旧 HubNav 先例）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _renameFocus.requestFocus();
+    });
+  }
+
+  void _commitRename() {
+    final String value = _renameController.text.trim();
+    if (mounted) setState(() => _renaming = false);
+    if (value.isNotEmpty && value != widget.note.title && widget.onRename != null) {
+      widget.onRename!(value);
+    }
+  }
+
+  void _handleTap() {
+    if (_renaming) return;
+    final DateTime now = DateTime.now();
+    if (_lastTapAt != null &&
+        now.difference(_lastTapAt!) < Tokens.durationNormal) {
+      _lastTapAt = null;
+      _startRename();
+      return;
+    }
+    _lastTapAt = now;
+    widget.onOpen();
   }
 
   @override
@@ -1200,6 +1263,20 @@ class _NoteListRowState extends State<NoteListRow> {
     );
 
     return <Widget>[
+      // 重命名（2026-12-10 用户定）：标题就地可编辑，双击同入口。
+      if (widget.onRename != null)
+        MenuItemButton(
+          style: itemStyle,
+          onPressed: _startRename,
+          leadingIcon: const tabler.Pencil(
+            height: Tokens.iconSm,
+            width: Tokens.iconSm,
+            strokeWidth: Tokens.iconStroke,
+          ),
+          child: const Text('重命名'),
+        ),
+      if (widget.onRename != null && widget.onToggleFavorite != null)
+        const Divider(height: 1),
       // 收藏 / 取消收藏（2026-11-20 用户定）：与移动端 `NoteListView._openMenu`
       // 同款。收藏项列表置顶（promoted_at，见 NoteStore.allNotes）。
       if (widget.onToggleFavorite != null)
@@ -1410,15 +1487,15 @@ class _NoteListRowState extends State<NoteListRow> {
               keyboardOnly: true,
               borderRadius: Bauhaus.radius,
               child: GestureDetector(
-                onTap: () {
+                onTap: _renaming ? null : () {
                   // 点行即把键盘锚放到这行：紧接着按 ↑/↓ 能继续在列表里走。
                   _focus.requestFocus();
-                  widget.onOpen();
+                  _handleTap();
                 },
                 // 右键（2026-10-21 用户定）：删除从行内挪进**条目菜单**——入口与
                 // 样式对齐左侧旧列表 `NoteListView`（指针处弹出、危险项红字）。
                 // 无动作的行（日历只读）不响应右键 —— 弹一个空菜单还不如不弹。
-                onSecondaryTapDown: widget._hasMenu
+                onSecondaryTapDown: widget._hasMenu && !_renaming
                     ? (TapDownDetails d) => _openMenu(d.globalPosition)
                     : null,
                 child: Container(
@@ -1453,7 +1530,23 @@ class _NoteListRowState extends State<NoteListRow> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            rich(title, 1, titleStyle),
+                            // 就地改名（双击 / 右键重命名）：同字号字色的 TextField
+                            // 顶替标题行；Enter / 失焦提交，Esc 亦由失焦兜底。
+                            if (_renaming)
+                              TextField(
+                                controller: _renameController,
+                                focusNode: _renameFocus,
+                                style: titleStyle,
+                                cursorColor: Bauhaus.ink(b),
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                                onSubmitted: (_) => _commitRename(),
+                              )
+                            else
+                              rich(title, 1, titleStyle),
                             // 2026-11-21 用户定：画布笔记在列表里显示**整图鸟瞰**
                             // （苹果无边记式总览卡），不再显示文字摘要——画布是
                             // 自由布局，摘要文字说明不了它的内容。`all` 视图里
