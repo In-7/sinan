@@ -1530,20 +1530,22 @@ class _NoteListRowState extends State<NoteListRow> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            // 就地改名（双击 / 右键重命名）：同字号字色的 TextField
-                            // 顶替标题行；Enter / 失焦提交，Esc 亦由失焦兜底。
+                            // 就地改名（双击 / 右键重命名）：用裸 [EditableText]
+                            // 而非 TextField——后者带 InputDecorator，即便 border=none
+                            // 仍会在 focus 时画蓝框/底色（用户实报"输入框感"）。
+                            // EditableText 只有文字 + 光标，看起来就是普通标题在原地
+                            // 被编辑（Figma / Finder / Notion 的 rename 形态）。
+                            // 提交走 onEditingComplete + 焦点丢失（_onRenameFocusChanged）。
                             if (_renaming)
-                              TextField(
+                              EditableText(
                                 controller: _renameController,
                                 focusNode: _renameFocus,
                                 style: titleStyle,
                                 cursorColor: Bauhaus.ink(b),
-                                decoration: const InputDecoration(
-                                  isDense: true,
-                                  border: InputBorder.none,
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                                onSubmitted: (_) => _commitRename(),
+                                backgroundCursorColor: Bauhaus.ink(b).withValues(alpha: 0.2),
+                                selectionColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3),
+                                selectionControls: materialTextSelectionControls,
+                                onEditingComplete: _commitRename,
                               )
                             else
                               rich(title, 1, titleStyle),

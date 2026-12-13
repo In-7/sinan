@@ -66,14 +66,16 @@ void main() {
     await tester.tapAt(center);
     await tester.pumpAndSettle();
 
-    final Finder field = find.byType(TextField);
+    final Finder field = find.byType(EditableText);
     expect(field, findsOneWidget, reason: '双击应进入就地改名');
+    expect(find.byType(TextField), findsNothing,
+        reason: '用裸 EditableText 而非 TextField——后者带 InputDecorator 会画蓝框');
     renames.clear();
     await tester.enterText(field, '新画布名');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(renames, <String>['新画布名'], reason: '提交应把新标题交给父层落库');
-    expect(find.byType(TextField), findsNothing, reason: '提交后退出编辑态');
+    expect(find.byType(EditableText), findsNothing, reason: '提交后退出编辑态');
   });
 
   testWidgets('单击仍只切换笔记（不误触改名）', (tester) async {
@@ -81,6 +83,6 @@ void main() {
     await tester.tap(find.text('画布标题'));
     await tester.pumpAndSettle();
     expect(renames, <String>['<open>']);
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(EditableText), findsNothing);
   });
 }
