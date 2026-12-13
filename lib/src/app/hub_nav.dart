@@ -810,6 +810,22 @@ class SpaceItemRowState extends State<SpaceItemRow> {
     if (value != widget.note.title.trim()) widget.onRename(value);
   }
 
+  /// 上次单击时刻，用于自判双击（不用 GestureDetector.onDoubleTap——它会让
+  /// 单击延迟一个双击窗口才响应，切换笔记是高频操作，延迟不可接受）。
+  DateTime? _lastTapAt;
+
+  void _handleTap() {
+    final DateTime now = DateTime.now();
+    if (_lastTapAt != null &&
+        now.difference(_lastTapAt!) < const Duration(milliseconds: 300)) {
+      _lastTapAt = null;
+      _startRename(); // 第一次 tap 已切过同一篇（幂等），第二次转为改名。
+      return;
+    }
+    _lastTapAt = now;
+    widget.onTap();
+  }
+
   /// 弹出条目菜单。[globalPosition] 为空时贴「···」按钮右下角。
   Future<void> _openMenu([Offset? globalPosition]) async {
     Offset position = globalPosition ?? Offset.zero;
@@ -920,7 +936,7 @@ class SpaceItemRowState extends State<SpaceItemRow> {
       },
       child: GestureDetector(
         // 改名期间禁用整条点击：否则点击输入框会连带"切换笔记"。
-        onTap: _renaming ? null : widget.onTap,
+        onTap: _renaming ? null : _handleTap,
         // 右键（与左侧列表同款入口）：在指针处弹出条目菜单。
         onSecondaryTapDown: _renaming
             ? null
