@@ -1263,16 +1263,19 @@ class CanvasController extends ChangeNotifier {
     }
   }
 
-  /// 对当前单选的 item 进编辑（右键菜单「编辑」用）。与"再点一次进编辑"
-  /// 同口径：卡片进文本编辑，导图命中中心才算（点空白不选节点）。
+  /// 对当前单选的 item 进编辑（右键菜单 / 选中上下文条「编辑」用）。
+  ///
+  /// 导图这里**编辑根节点（中心主题）**，不取 `nodeAt(rect.center)`——
+  /// 导图布局是"根在左、子树在右"，rect.center 落在空白区，实测带子节点的
+  /// 导图一律命中不到（右键「编辑」因此长期点了没反应）。双击节点进编辑是
+  /// 另一条路径（[_handlePendingTap] 用真实点击位置），不受影响。
   void beginEditOfSelection() {
     if (_selectedItems.length != 1) return;
     final CanvasItem item = _selectedItems.single;
     if (item is CardItem) {
       beginEdit(item.id);
     } else if (item is MindMapItem) {
-      final MindNode? node = item.nodeAt(item.rect.center);
-      if (node != null) beginMindNodeEdit(item.id, node.id);
+      beginMindNodeEdit(item.id, item.root.id);
     }
     notifyListeners();
   }

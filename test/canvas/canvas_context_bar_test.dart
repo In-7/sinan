@@ -65,6 +65,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(editButton, findsOneWidget, reason: '导图 textEdit=mindNode ⇒ 显示编辑');
+    await tester.tap(editButton);
+    await tester.pumpAndSettle();
+    expect(c.isEditing, isTrue, reason: '带子节点的导图点编辑必须真能进编辑态');
+    expect(c.editingItemId, mind.id);
+    expect(c.editingNodeId, mind.root.id, reason: '右键/上下文条编辑 = 编辑中心主题');
   });
 
   testWidgets('选中形状 / 多选：编辑按钮不出现', (tester) async {
