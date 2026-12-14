@@ -563,7 +563,7 @@ class OverlayPainter extends CustomPainter {
           _drawHandle(canvas, c, color);
         }
         final Offset topMid = (corners[0] + corners[1]) / 2;
-        _drawHandle(canvas, topMid, color); // 移动手柄（顶边中点）
+        _drawMoveHandle(canvas, topMid, color); // 移动手柄⠿（顶边中点）
         final Offset rot = CanvasHandles.rotationHandlePos(
           corners,
           CanvasHandles.rotateHandleDistance,
@@ -582,7 +582,7 @@ class OverlayPainter extends CustomPainter {
           _drawHandle(canvas, c, color);
         }
         final Offset topMid = (corners[0] + corners[1]) / 2;
-        _drawHandle(canvas, topMid, color); // 移动手柄（顶边中点）
+        _drawMoveHandle(canvas, topMid, color); // 移动手柄⠿（顶边中点）
         final Offset rot = CanvasHandles.rotationHandlePos(
           corners,
           CanvasHandles.rotateHandleDistance,
@@ -663,6 +663,21 @@ class OverlayPainter extends CustomPainter {
       ..style = ui.PaintingStyle.stroke
       ..strokeWidth = 1;
     canvas.drawRect(square, border);
+  }
+
+  /// 顶边中点的**移动手柄**：画成 ⠿ 六点（同笔记块 `tabler.GripVertical`
+  /// 的视觉语言）——让用户一眼认出"这是拖拽把手"，与笔记块手柄同语义。
+  /// 位置仍在顶边中点，命中半径不变（[CanvasHandles.hitMove] 按同一坐标）。
+  void _drawMoveHandle(Canvas canvas, Offset center, Color color) {
+    const double dx = 3.2;
+    const double dy = 3.2;
+    const double dotRadius = 1.05;
+    final ui.Paint dot = ui.Paint()..color = color;
+    for (final double x in <double>[-dx, dx]) {
+      for (final double y in <double>[-dy, 0, dy]) {
+        canvas.drawCircle(center.translate(x, y), dotRadius, dot);
+      }
+    }
   }
 
   void _drawRotateHandle(
