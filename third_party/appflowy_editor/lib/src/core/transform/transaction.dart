@@ -275,6 +275,17 @@ extension TextTransaction on Transaction {
       return;
     }
 
+    // [sinan 补丁 28] 非法 length ⇒ no-op（而非断言崩溃）。
+    // 中文输入法连续标点替换时，AppFlowy 的 deleteSelection 会用跨节点首尾
+    // offset 相减得到负 selection.length（实测 index=4/length=-3），喂到这里
+    // 触发越界断言。负数长度本就无意义（"删 -3 个字符"没有语义），当作无操作
+    // 最安全：既不崩、也不误删。
+    // ⚠️ 只钳 length，**不碰 index**——负 index 由补丁 18/20 在调用方防，
+    // 且 slash_menu_delete_guard_test 的"前置事实"依赖负 index 仍会断言。
+    if (length <= 0) {
+      return;
+    }
+
     assert(
       index + length <= delta.length && index >= 0 && length >= 0,
       'The index($index) or length($length) is out of range or negative.',

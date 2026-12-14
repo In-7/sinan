@@ -760,6 +760,26 @@ intrinsic 计算 ⇒ 整棵渲染树连带 `hasSize` 断言全炸（日志里几
 
 **何时可撤销**: 上游修好上述 5 点后整段删掉。
 
+### [2026-12-13] 补丁 28 — deleteText 负 index/length 断言崩溃（输入法连续标点）
+
+**问题**（用户实报）：在一句有大量连续标点（`我在这里。。。。。///；；；...`）的文字里
+输入 `。` 时抛出未捕获异步异常：
+`transaction.dart:279 Failed assertion: index(4) or length(-3) is out of range or negative`，
+调用链 `NonDeltaTextInputService.updateEditingValue → onReplace → deleteSelection → deleteText`。
+
+**根因**：`Selection.length = endIndex - startIndex`（selection.dart），跨节点选择时两个
+offset 属于**不同节点**，相减无意义；IME 密集事件下可得到负长度（实测 -3）。
+`deleteSelection` 把负长度直接喂给 `deleteText` 的越界断言 ⇒ 崩溃。
+上游 main 分支同款代码（2026-12-13 核对），未修。
+
+**改动**：`lib/src/core/transform/transaction.dart` 的 `deleteText` 入口加：
+`if (length <= 0) return;`（断言之前）。负数长度本就无语义（"删 -3 个字符"），
+当 no-op 最安全——不崩、不误删。**只钳 length、不碰 index**：负 index 由补丁 18/20
+在调用方防，且 `slash_menu_delete_guard_test` 的前置事实依赖负 index 仍会断言。
+
+**闸门**：`test/editor/delete_text_negative_guard_test.dart` 2 条：负长度 no-op 不抛异常、
+正常删除仍生效。**注意**：本补丁在 vendored 里，改完务必跑仓库根 `flutter test`。
+
 ### [2026-11-23] 补丁 27 — 非文字块按方向键抛 UnimplementedError（键盘分发链断裂）
 
 **问题**（用户实报）：光标落在图片/分隔线等非文字块上时按 Arrow Left/Right，
