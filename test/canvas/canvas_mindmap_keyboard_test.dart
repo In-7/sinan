@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_mindmap.dart';
 import 'package:sinan/src/canvas/kernel/canvas_view.dart';
+import 'package:sinan/src/canvas/kernel/canvas_text_metrics.dart';
 
 /// 导图节点编辑的**UI 集成闸门**：验证真键盘分发（不是只调 controller API）。
 ///
@@ -115,20 +116,39 @@ void main() {
     // ① 原节点文字由 paint 隐藏（hiddenTextNodeId 标记）。
     expect(item.hiddenTextNodeId, 'a');
 
-    // ② 浮层左缘 = 节点屏幕左缘 + textPadding*scale；宽 = 节点宽 - 2*pad。
+    // ② 浮层必须与静态段落**同口径**（统一渲染管线 P2）：
+    //    旧版只乘 cameraScale、漏了导图内部 s ⇒ "变小/置顶" bug。
+    //    现用唯一度量 layoutText × k（k = s × cameraScale）算期望，
+    //    这样任何一边漂移这条测试都会红。
     final Rect nodeScreen = Rect.fromPoints(
       c.camera.worldToScreen(item.nodeRect('a')!.topLeft),
       c.camera.worldToScreen(item.nodeRect('a')!.bottomRight),
     );
+    final CanvasTextLayout metrics = layoutText(
+      boxW: MindMapMetrics.nodeWidth,
+      boxH: MindMapMetrics.nodeHeight,
+      fontSize: MindMapMetrics.fontSize,
+      lineHeight: MindMapMetrics.lineHeight,
+      pad: MindMapMetrics.textPadding,
+      mode: CanvasTextMode.singleCentered,
+    );
+    final double k = item.mapTransform().scale * c.camera.scale;
     final Finder input = find.byKey(const ValueKey<String>('mind-node-editor'));
-    expect(tester.getRect(input).left,
-        closeTo(nodeScreen.left + MindMapMetrics.textPadding * c.camera.scale, 0.5));
+    expect(
+      tester.getRect(input).left,
+      closeTo(nodeScreen.left + metrics.textBox.left * k, 0.5),
+      reason: '浮层左缘 = 节点屏幕左缘 + textBox.left × k（含内部 s）',
+    );
     expect(
       tester.getRect(input).width,
-      closeTo(
-        nodeScreen.width - 2 * MindMapMetrics.textPadding * c.camera.scale,
-        0.5,
-      ),
+      closeTo(metrics.textBox.width * k, 0.5),
+      reason: '浮层宽 = 静态段落宽（扣 pad）× k',
+    );
+    // 行盒高度 = fontSize×lineHeight×k（SizedBox 钉死，静态居中同口径）。
+    expect(
+      tester.getRect(input).height,
+      closeTo(metrics.lineBox * k, 0.5),
+      reason: '浮层高 = 单行行盒，不再用TextField的整节点高',
     );
 
     c.cancelEdit();

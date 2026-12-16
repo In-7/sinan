@@ -8,6 +8,7 @@ import 'canvas_item.dart';
 import 'canvas_typography.dart';
 import 'canvas_mindmap.dart';
 import 'canvas_painters.dart';
+import 'canvas_text_metrics.dart';
 
 /// 画布视图：**输入层 + 三层绘制**。
 ///
@@ -413,7 +414,7 @@ class _CanvasViewState extends State<CanvasView> {
 /// - Enter 提交、Esc 取消、点击外部提交；导图节点另接 Enter 同级 / Tab 子级 /
 ///   Shift+Tab 提升 / 空文本 Delete 删除（第一派：层级靠 Tab/Shift+Tab）
 /// - 样式跟随宿主（圆角、边框、字号随缩放）；节点是单行渲染 ⇒ 单行输入
-class _CardTextEditor extends StatelessWidget {
+class _CardTextEditor extends StatefulWidget {
   const _CardTextEditor({
     required this.controller,
     required this.backgroundColor,
@@ -429,7 +430,26 @@ class _CardTextEditor extends StatelessWidget {
   final Color inkColor;
 
   @override
+  State<_CardTextEditor> createState() => _CardTextEditorState();
+}
+
+class _CardTextEditorState extends State<_CardTextEditor> {
+  /// 编辑焦点：外层键盘守卫（Tab/Enter/Delete/Ctrl+B…）与裸 [EditableText]
+  /// 输入共用一枚，保证二者作用于同一焦点、不出现双层 focus 抢键。
+  final FocusNode _editFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _editFocus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final CanvasController controller = widget.controller;
+    final Color backgroundColor = widget.backgroundColor;
+    final Color accentColor = widget.accentColor;
+    final Color inkColor = widget.inkColor;
     final String? editId = controller.editingItemId;
     if (editId == null) return const SizedBox.shrink();
 
@@ -438,31 +458,59 @@ class _CardTextEditor extends StatelessWidget {
 
     // 世界坐标 → 屏幕坐标。导图节点用节点矩形（不是整图 rect）。
     final String? nodeId = controller.editingNodeId;
-    final Rect worldRect = item is MindMapItem && nodeId != null
-        ? item.nodeRect(nodeId) ?? item.rect
+    final bool isNode = nodeId != null;
+    final MindMapItem? mind = isNode && item is MindMapItem ? item : null;
+    final Rect worldRect = mind != null
+        ? mind.nodeRect(nodeId!) ?? item.rect
         : item.rect;
     final Offset topLeft = controller.camera.worldToScreen(worldRect.topLeft);
     final Offset bottomRight = controller.camera.worldToScreen(worldRect.bottomRight);
     final Rect screenRect = Rect.fromPoints(topLeft, bottomRight);
 
-    // 字号随缩放调整（保持视觉一致）
     final double scale = controller.camera.scale;
-    final bool isNode = nodeId != null;
+
+    // ── 统一渲染管线 P2：导图编辑浮层走唯一度量模块 ──────────────────
+    // 旧 bug：字号只乘 cameraScale，漏了导图内部等比因子 s（mapTransform），
+    // 且靠 TextField.textAlignVertical.center 定位——静态却按
+    // (nodeHeight − fontSize×lineHeight)/2 手算居中。两套口径 ⇒ 置顶 + 变小。
+    // 现改为：k = s × cameraScale 统一缩放；用 layoutText 的 origin/lineBox
+    // 精确定位，裸 EditableText + SizedBox 钉死行盒。
+    final CanvasTextLayout? mindMetrics = mind == null
+        ? null
+        : layoutText(
+            boxW: MindMapMetrics.nodeWidth,
+            boxH: MindMapMetrics.nodeHeight,
+            fontSize: MindMapMetrics.fontSize,
+            lineHeight: MindMapMetrics.lineHeight,
+            pad: MindMapMetrics.textPadding,
+            mode: CanvasTextMode.singleCentered,
+          );
+    final double innerS = mind?.mapTransform().scale ?? 1;
+    final double k = innerS * scale;
     final double fontSize = isNode
-        ? MindMapMetrics.fontSize * scale
+        ? MindMapMetrics.fontSize * k
         : 14 * scale;
 
-    // 导图节点：原节点文字由 paint 隐藏（hiddenTextNodeId），浮层TextField
-    // 必须**逐像素接管**它的位置——左缘对齐原段落的 textPadding，宽度去掉
-    // 两侧 padding，透明无边框（边框/底色由原节点绘制负责）。
-    // 卡片仍用原有带边框样式（select→再点编辑）。
-    final double leftPad = isNode ? MindMapMetrics.textPadding * scale : 0;
+    // 导图：左缘 / 顶部 / 行盒全部按 mindMetrics × k 精确对齐静态段落；
+    // 卡片：保持原有带边框样式（select→再点编辑），形态不变。
+    final double left = mindMetrics == null
+        ? screenRect.left
+        : screenRect.left + mindMetrics.textBox.left * k;
+    final double top = mindMetrics == null
+        ? screenRect.top
+        : screenRect.top + mindMetrics.origin.dy * k;
+    final double width = mindMetrics == null
+        ? screenRect.width
+        : mindMetrics.textBox.width * k;
+    final double height = mindMetrics == null
+        ? screenRect.height
+        : mindMetrics.lineBox * k; // 单行行盒；SizedBox 钉死，不再靠 center
 
     return Positioned(
-      left: screenRect.left + leftPad,
-      top: screenRect.top,
-      width: screenRect.width - leftPad * 2,
-      height: screenRect.height,
+      left: left,
+      top: top,
+      width: width,
+      height: height,
       child: Material(
         color: Colors.transparent,
         child: Focus(
@@ -553,35 +601,40 @@ class _CardTextEditor extends StatelessWidget {
             }
             return KeyEventResult.ignored;
           },
-          child: TextField(
-            key: ValueKey<String>(
-              nodeId != null ? 'mind-node-editor' : 'card-text-editor',
-            ),
-            controller: controller.textEditController,
-            autofocus: true,
-            // 导图节点是单行渲染 ⇒ 单行输入（Enter 走结构操作，不换行）。
-            maxLines: isNode ? 1 : null,
-            expands: !isNode,
-            // 导图节点：原段落按 nodeHeight 垂直居中（见 _paintNodes），
-            // 浮层 center + 零 padding 才能逐像素重合；卡片沿用顶部对齐。
-            textAlignVertical:
-                isNode ? TextAlignVertical.center : TextAlignVertical.top,
-            textAlign: isNode ? TextAlign.center : TextAlign.start,
-            style: TextStyle(
-              fontSize: fontSize,
-              color: inkColor,
-              height: isNode ? MindMapMetrics.lineHeight : 1.4,
-              fontFeatures: kCanvasPalt,
-            ),
-            decoration: isNode
-                ? const InputDecoration(
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: EdgeInsets.zero,
-                    isDense: true,
-                  )
-                : InputDecoration(
+          // 导图节点：裸 EditableText（无 InputDecorator 的 content-height 口径），
+          // 行盒由外层 SizedBox(height) 钉死、垂直位置由 layoutText.origin 算好，
+          // 与静态 ui.Paragraph 逐像素一致。卡片保留 TextField 的带框样式。
+          child: isNode
+              ? EditableText(
+                  key: const ValueKey<String>('mind-node-editor'),
+                  controller: controller.textEditController!,
+                  focusNode: _editFocus,
+                  autofocus: true,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    color: inkColor,
+                    height: MindMapMetrics.lineHeight,
+                    fontFeatures: kCanvasPalt,
+                  ),
+                  cursorColor: accentColor,
+                  backgroundCursorColor: accentColor.withValues(alpha: 0.3),
+                  selectionColor: accentColor.withValues(alpha: 0.3),
+                  selectionControls: materialTextSelectionControls,
+                  textAlign: TextAlign.center,
+                  onEditingComplete: controller.commitEdit,
+                )
+              : TextField(
+                  key: const ValueKey<String>('card-text-editor'),
+                  controller: controller.textEditController,
+                  autofocus: true,
+                  textAlignVertical: TextAlignVertical.top,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    color: inkColor,
+                    height: 1.4,
+                    fontFeatures: kCanvasPalt,
+                  ),
+                  decoration: InputDecoration(
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(4),
                       borderSide: BorderSide(color: accentColor, width: 2),
@@ -599,8 +652,8 @@ class _CardTextEditor extends StatelessWidget {
                     filled: true,
                     isDense: true,
                   ),
-            onTapOutside: (_) => controller.commitEdit(),
-          ),
+                  onTapOutside: (_) => controller.commitEdit(),
+                ),
         ),
       ),
     );
