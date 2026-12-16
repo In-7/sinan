@@ -637,14 +637,19 @@ class CardItem extends CanvasItem {
   ///
   /// 统一渲染管线 P1：走唯一度量模块，与编辑浮层同口径。
   /// 与旧公式 `rect.deflate(CardMetrics.padding)` 逐项等价。
-  Rect get _textRect => layoutText(
-        boxW: rect.width,
-        boxH: rect.height,
-        fontSize: CardMetrics.fontSize,
-        lineHeight: CardMetrics.lineHeight,
-        pad: CardMetrics.padding,
-        mode: CanvasTextMode.multiTop,
-      ).textBox;
+  Rect get _textRect {
+    // layoutText 返回相对 box (0,0) 的坐标；卡片 rect 可能不在原点，
+    // 必须平移 rect.topLeft 才与旧公式 rect.deflate(padding) 字节等价。
+    final Rect local = layoutText(
+      boxW: rect.width,
+      boxH: rect.height,
+      fontSize: CardMetrics.fontSize,
+      lineHeight: CardMetrics.lineHeight,
+      pad: CardMetrics.padding,
+      mode: CanvasTextMode.multiTop,
+    ).textBox;
+    return local.shift(rect.topLeft);
+  }
 
   @override
   bool hitTest(Offset world, double radius) {
