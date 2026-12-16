@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
 import '../canvas/kernel/canvas_controller.dart';
+import '../canvas/kernel/canvas_insert_spec.dart';
 import '../app/search_palette.dart';
 import '../app/settings_panel.dart';
 import '../app/stream_capture.dart';
@@ -249,18 +250,13 @@ List<Command> buildCommands(Ref ref) => <Command>[
 /// `CanvasSurface._onKeyEvent` 的 isEditing 守卫）。命令层不 import canvas 内核，
 /// 经 `currentCanvasController` 取当前画布——离开画布页即为空。
 List<Command> _canvasInsertCommands(Ref ref) {
-  final List<(String, String, CanvasInsertKind)> specs = <(String, String, CanvasInsertKind)>[
-    ('canvas.insert.card', '插入卡片', CanvasInsertKind.card),
-    ('canvas.insert.image', '插入图片', CanvasInsertKind.image),
-    ('canvas.insert.shape', '插入形状', CanvasInsertKind.shape),
-    ('canvas.insert.mindMap', '插入思维导图', CanvasInsertKind.mindMap),
-    ('canvas.insert.group', '插入分组框', CanvasInsertKind.group),
-  ];
+  // 命令项的文案与 kind 取自统一插入规格（canvas_insert_spec.dart），
+  // 与右键「新建」、插入面板、拉线落空菜单同源。
   return <Command>[
-    for (final (String id, String title, CanvasInsertKind kind) in specs)
+    for (final CanvasInsertSpec spec in kCanvasInsertSpecs)
       Command(
-        id: id,
-        title: title,
+        id: 'canvas.insert.${spec.kind.name}',
+        title: '插入${spec.label}',
         group: CommandGroup.insert,
         scope: CommandScope.canvas,
         enabled: (CommandContext context) =>
@@ -269,7 +265,7 @@ List<Command> _canvasInsertCommands(Ref ref) {
         run: (CommandContext _) async {
           final CanvasController? controller =
               currentCanvasController;
-          controller?.insertBlock(kind);
+          controller?.insertBlock(spec.kind);
         },
       ),
   ];

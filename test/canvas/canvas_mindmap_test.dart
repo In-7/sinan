@@ -2,7 +2,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sinan/src/canvas/canvas_insert_panel.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 import 'package:sinan/src/canvas/kernel/canvas_mindmap.dart';
@@ -147,7 +146,8 @@ void main() {
   group('插入（CanvasController）', () {
     testWidgets('插入思维导图 ⇒ 落进文档并选中', (tester) async {
       final CanvasController controller = CanvasController();
-      final MindMapItem item = insertMindMap(controller);
+      final MindMapItem item =
+          controller.insertBlock(CanvasInsertKind.mindMap) as MindMapItem;
       expect(controller.document.items, contains(item));
       expect(controller.selectedItems, contains(item));
       expect(item.rect.width, greaterThan(0));

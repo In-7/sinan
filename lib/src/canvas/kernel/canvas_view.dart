@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
 import 'canvas_controller.dart';
+import 'canvas_insert_spec.dart';
 import 'canvas_item.dart';
 import 'canvas_typography.dart';
 import 'canvas_mindmap.dart';
@@ -289,7 +291,7 @@ class _CanvasViewState extends State<CanvasView> {
             const PopupMenuItem<_CanvasMenuAction>(
               value: _CanvasMenuEdit(),
               child: Row(children: [
-                Icon(Icons.edit_outlined, size: 18),
+                tabler.Edit(strokeWidth: 1.5),
                 SizedBox(width: 8),
                 Text('编辑'),
               ]),
@@ -297,7 +299,7 @@ class _CanvasViewState extends State<CanvasView> {
             const PopupMenuItem<_CanvasMenuAction>(
               value: _CanvasMenuDelete(),
               child: Row(children: [
-                Icon(Icons.delete_outline, size: 18),
+                tabler.Trash(strokeWidth: 1.5),
                 SizedBox(width: 8),
                 Text('删除'),
               ]),
@@ -308,12 +310,13 @@ class _CanvasViewState extends State<CanvasView> {
             enabled: false,
             child: Text('新建', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
-          _insertItem(Icons.sticky_note_2_outlined, '卡片', CanvasInsertKind.card),
-          _insertItem(Icons.image_outlined, '图片', CanvasInsertKind.image),
-          _insertItem(Icons.crop_square_outlined, '形状', CanvasInsertKind.shape),
-          const PopupMenuDivider(),
-          _insertItem(Icons.account_tree_outlined, '思维导图', CanvasInsertKind.mindMap),
-          _insertItem(Icons.dashboard_outlined, '分组框', CanvasInsertKind.group),
+          for (final CanvasInsertSpec spec in kCanvasInsertSpecs) ...<
+            PopupMenuEntry<_CanvasMenuAction>
+          >[
+            if (spec.kind == kCanvasInsertMenuDividerBefore)
+              const PopupMenuDivider(),
+            _insertItem(spec),
+          ],
         ],
       ).then((_CanvasMenuAction? action) {
         if (action == null || !mounted) return;
@@ -331,18 +334,17 @@ class _CanvasViewState extends State<CanvasView> {
     );
   }
 
-  static PopupMenuItem<_CanvasMenuAction> _insertItem(
-    IconData icon,
-    String label,
-    CanvasInsertKind kind,
-  ) => PopupMenuItem<_CanvasMenuAction>(
-    value: _CanvasMenuInsert(kind),
-    child: Row(children: [
-      Icon(icon, size: 18),
-      const SizedBox(width: 8),
-      Text(label),
-    ]),
-  );
+  static PopupMenuItem<_CanvasMenuAction> _insertItem(CanvasInsertSpec spec) =>
+      PopupMenuItem<_CanvasMenuAction>(
+        value: _CanvasMenuInsert(spec.kind),
+        child: Row(
+          children: <Widget>[
+            spec.icon,
+            const SizedBox(width: 8),
+            Text(spec.label),
+          ],
+        ),
+      );
 
   /// 拉线落空的创建菜单（2026-12-03，Capacities 式）：在松手处列可建块类型，
   /// 选中即在该坐标建块并从原节点连过来；点外部 / Esc 取消。
@@ -364,11 +366,13 @@ class _CanvasViewState extends State<CanvasView> {
             enabled: false,
             child: Text('连接新建', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
-          _connectInsert(Icons.sticky_note_2_outlined, '卡片', CanvasInsertKind.card),
-          _connectInsert(Icons.image_outlined, '图片', CanvasInsertKind.image),
-          _connectInsert(Icons.crop_square_outlined, '形状', CanvasInsertKind.shape),
-          const PopupMenuDivider(),
-          _connectInsert(Icons.account_tree_outlined, '思维导图', CanvasInsertKind.mindMap),
+          for (final CanvasInsertSpec spec in kCanvasInsertSpecs) ...<
+            PopupMenuEntry<_CanvasMenuAction>
+          >[
+            if (spec.kind == kCanvasInsertMenuDividerBefore)
+              const PopupMenuDivider(),
+            _connectInsert(spec),
+          ],
         ],
       ).then((_CanvasMenuAction? action) {
         if (action == null) {
@@ -384,16 +388,16 @@ class _CanvasViewState extends State<CanvasView> {
   }
 
   static PopupMenuItem<_CanvasMenuAction> _connectInsert(
-    IconData icon,
-    String label,
-    CanvasInsertKind kind,
+    CanvasInsertSpec spec,
   ) => PopupMenuItem<_CanvasMenuAction>(
-    value: _CanvasMenuConnectInsert(kind),
-    child: Row(children: [
-      Icon(icon, size: 18),
-      const SizedBox(width: 8),
-      Text(label),
-    ]),
+    value: _CanvasMenuConnectInsert(spec.kind),
+    child: Row(
+      children: <Widget>[
+        spec.icon,
+        const SizedBox(width: 8),
+        Text(spec.label),
+      ],
+    ),
   );
 
   MouseCursor _cursorOf(CanvasController controller) =>

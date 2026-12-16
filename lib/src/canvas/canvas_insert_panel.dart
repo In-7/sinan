@@ -8,8 +8,8 @@ import '../theme/focus_ring.dart';
 import '../theme/tokens.dart';
 import 'kernel/canvas_controller.dart';
 import 'kernel/canvas_insert_defaults.dart';
+import 'kernel/canvas_insert_spec.dart';
 import 'kernel/canvas_item.dart';
-import 'kernel/canvas_mindmap.dart';
 
 /// 工具条上的「插入」按钮：形状（矩形 / 椭圆）+ 图片。
 ///
@@ -50,72 +50,65 @@ class CanvasInsertButton extends StatelessWidget {
                   onPressed: toggle,
                   icon: const tabler.Shape(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
                 ),
-        builder: (BuildContext context, VoidCallback close) => Padding(
-          padding: const EdgeInsets.all(Tokens.spaceXs),
-          child: Column(
-            mainAxisSize: .min,
-            crossAxisAlignment: .stretch,
-            children: <Widget>[
-              // 按 CanvasItem 能力声明分组（2026-12-10）：库对象 → 画布对象
-              // → 几何装饰。新增组件按 linkTargetId/textEdit 归位即可。
-              const _SectionLabel('库对象 · 跨画布同步'),
-              _MenuItem(
-                icon: const tabler.Note(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '卡片',
-                onTap: () {
+        builder: (BuildContext context, VoidCallback close) {
+          // 插入项来自统一规格（canvas_insert_spec.dart），与右键「新建」、
+          // 拉线落空「连接新建」共用同一份 kind/文案/图标——一处增删三处同步。
+          _MenuItem specItem(CanvasInsertKind kind, VoidCallback onTap) {
+            final CanvasInsertSpec spec = canvasInsertSpecOf(kind);
+            return _MenuItem(icon: spec.icon, label: spec.label, onTap: onTap);
+          }
+
+          return Padding(
+            padding: const EdgeInsets.all(Tokens.spaceXs),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              children: <Widget>[
+                // 按 CanvasItem 能力声明分组（2026-12-10）：库对象 → 画布对象
+                // → 几何装饰。新增组件按 linkTargetId/textEdit 归位即可。
+                const _SectionLabel('库对象 · 跨画布同步'),
+                specItem(CanvasInsertKind.card, () {
                   controller.insertBlock(CanvasInsertKind.card);
                   close();
-                },
-              ),
-              const Divider(height: 1, thickness: 1),
-              const _SectionLabel('画布对象'),
-              _MenuItem(
-                icon: const tabler.Photo(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '图片',
-                onTap: () {
+                }),
+                const Divider(height: 1, thickness: 1),
+                const _SectionLabel('画布对象'),
+                specItem(CanvasInsertKind.image, () {
                   close();
                   // 拾取是异步的：先收起浮层（否则文件对话框会压在浮层上）；
                   // 有意不 await——这里只是发起，结果由宿主自己提示。
                   unawaited(onInsertImage());
-                },
-              ),
-              _MenuItem(
-                icon: const tabler.Hierarchy(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '思维导图',
-                onTap: () {
-                  insertMindMap(controller);
+                }),
+                specItem(CanvasInsertKind.mindMap, () {
+                  controller.insertBlock(CanvasInsertKind.mindMap);
                   close();
-                },
-              ),
-              _MenuItem(
-                icon: const tabler.Dashboard(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '分组框',
-                onTap: () {
+                }),
+                specItem(CanvasInsertKind.group, () {
                   controller.insertBlock(CanvasInsertKind.group);
                   close();
-                },
-              ),
-              const Divider(height: 1, thickness: 1),
-              const _SectionLabel('几何装饰'),
-              _MenuItem(
-                icon: const tabler.Square(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '矩形（拖拽定尺寸）',
-                onTap: () {
-                  controller.setShapeTool(CanvasShapeKind.rectangle);
-                  close();
-                },
-              ),
-              _MenuItem(
-                icon: const tabler.Circle(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
-                label: '椭圆（拖拽定尺寸）',
-                onTap: () {
-                  controller.setShapeTool(CanvasShapeKind.ellipse);
-                  close();
-                },
-              ),
-            ],
-          ),
-        ),
+                }),
+                const Divider(height: 1, thickness: 1),
+                const _SectionLabel('几何装饰'),
+                _MenuItem(
+                  icon: const tabler.Square(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
+                  label: '矩形（拖拽定尺寸）',
+                  onTap: () {
+                    controller.setShapeTool(CanvasShapeKind.rectangle);
+                    close();
+                  },
+                ),
+                _MenuItem(
+                  icon: const tabler.Circle(height: Tokens.iconMd, width: Tokens.iconMd, strokeWidth: 1.5),
+                  label: '椭圆（拖拽定尺寸）',
+                  onTap: () {
+                    controller.setShapeTool(CanvasShapeKind.ellipse);
+                    close();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -213,22 +206,6 @@ Future<ImageItem> insertImageFromPath(
     );
   }
 
-  controller.document.addItem(item);
-  controller.setTool(CanvasTool.select);
-  controller.selectItems(<CanvasItem>[item]);
-  return item;
-}
-
-/// 在视口中心插入一张默认思维导图（"中心主题"+ 两个分支），落地即选中。
-///
-/// 世界尺寸固定（[CanvasInsertDefaults.mindMap]），与插入时的缩放无关；
-/// 屏幕上看到多大 = 世界尺寸 × 当前 zoom（标杆画布通例）。之后用户拖角点
-/// 缩放它即可——绘制按 rect **等比映射**，节点不会变形。
-MindMapItem insertMindMap(CanvasController controller) {
-  const Size box = CanvasInsertDefaults.mindMap;
-  final MindMapItem item = newMindMapItem(
-    rect: _centeredRectOf(controller, box),
-  );
   controller.document.addItem(item);
   controller.setTool(CanvasTool.select);
   controller.selectItems(<CanvasItem>[item]);

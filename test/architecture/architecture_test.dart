@@ -24,6 +24,11 @@ void main() {
         // 它是 Flutter 核心设计包的拆包、不是应用层依赖——等同 package:flutter。
         // 放行理由见 docs/architecture.md §2（2026-12-09 升级 3.50 时显式加）。
         'package:material_ui/',
+        // 2026-12-13 放行 tabler_icons_next：纯 SVG 图标 Widget 包（无数据/状态
+        // 依赖，等同 UI 图标资源）。插入规格 canvas_insert_spec.dart 的图标
+        // 要供右键菜单 / 拉线落空菜单（都在内核 canvas_view）与插入面板共用，
+        // 统一到全画布同一套图标语言。放行理由见 docs/architecture.md §2。
+        'package:tabler_icons_next/',
       };
 
       final List<String> violations = <String>[];

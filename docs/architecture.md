@@ -41,7 +41,8 @@ archive/                     quill 旧视图归档（已从构建与分析中排
 ## 二、`canvas/kernel/` 是纯内核（最重要的一条）
 
 内核只 import：`dart:*` + `package:flutter/{widgets,gestures,services}` +
-`package:material_ui/` + **同目录内**文件。全仓最好的结构，也是画布能跑得动的原因：
+`package:material_ui/` + `package:tabler_icons_next/` + **同目录内**文件。
+全仓最好的结构，也是画布能跑得动的原因：
 内核不碰数据库、不碰 provider，所以可单测、可复用、可独立演进。
 
 > **2026-12-09 放行 `material_ui`**：Flutter 3.50 把 material/cupertino 拆成独立
@@ -50,6 +51,12 @@ archive/                     quill 旧视图归档（已从构建与分析中排
 > 包中——`material_ui` 是**Flutter 核心设计库的拆包**，不是应用层依赖，地位等同
 > `package:flutter`。放行记录在 `test/architecture/architecture_test.dart` 白名单。
 > （旧文档曾写"13 个文件 + perfect_freehand"，均已随 2026-12 笔迹清理过期。）
+>
+> **2026-12-13 放行 `tabler_icons_next`**：纯 SVG 图标 Widget 包（无数据/状态
+> 依赖，等同 UI 图标资源）。插入规格 `canvas_insert_spec.dart` 的图标要供右键
+> 菜单 / 拉线落空菜单（都在内核 `canvas_view.dart`）与插入面板共用，统一到全
+> 画布同一套图标语言（此前内核菜单用 Material `Icons.*`、面板用 tabler）。
+> 放行记录在 `test/architecture/architecture_test.dart` 白名单。
 
 `test/architecture/architecture_test.dart` 把边界**锁住**了——越界即红。
 

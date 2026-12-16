@@ -27,7 +27,8 @@ void main() {
       c.setViewport(const Size(800, 600));
       c.camera.setScaleAt(Offset.zero, scale);
 
-      final MindMapItem item = insertMindMap(c);
+      final MindMapItem item =
+          c.insertBlock(CanvasInsertKind.mindMap) as MindMapItem;
       expect(item.rect.width, CanvasInsertDefaults.mindMap.width);
       expect(item.rect.height, CanvasInsertDefaults.mindMap.height);
       c.dispose();
