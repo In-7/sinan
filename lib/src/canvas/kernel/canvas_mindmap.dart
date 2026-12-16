@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import 'canvas_item.dart';
+import 'canvas_text_metrics.dart';
 import 'canvas_typography.dart';
 import 'canvas_media.dart';
 import 'canvas_palette.dart';
@@ -370,14 +371,20 @@ class MindMapItem extends CanvasItem {
         canvas.drawRRect(box, edge);
         // 编辑态下该节点的文字由浮层 TextField 接管，这里不画（否则双层叠加）。
         if (node.text.isNotEmpty && node.id != hiddenTextNodeId) {
-          const double textH =
-              MindMapMetrics.fontSize * MindMapMetrics.lineHeight;
+          // 统一渲染管线 P1：文字起点走唯一度量模块（与编辑浮层同口径）。
+          // 结果与旧公式逐项等价：
+          //   origin = (textPadding, (nodeHeight − fontSize×lineHeight)/2)
+          final CanvasTextLayout metrics = layoutText(
+            boxW: MindMapMetrics.nodeWidth,
+            boxH: MindMapMetrics.nodeHeight,
+            fontSize: MindMapMetrics.fontSize,
+            lineHeight: MindMapMetrics.lineHeight,
+            pad: MindMapMetrics.textPadding,
+            mode: CanvasTextMode.singleCentered,
+          );
           canvas.drawParagraph(
             _paragraphOf(node, base),
-            Offset(
-              p.dx + MindMapMetrics.textPadding,
-              p.dy + (MindMapMetrics.nodeHeight - textH) / 2,
-            ),
+            Offset(p.dx + metrics.origin.dx, p.dy + metrics.origin.dy),
           );
         }
       }

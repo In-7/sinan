@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import 'canvas_ai.dart';
+import 'canvas_text_metrics.dart';
 import 'canvas_typography.dart';
 import 'canvas_media.dart';
 import 'canvas_mindmap.dart';
@@ -633,7 +634,17 @@ class CardItem extends CanvasItem {
   double _paragraphWidth = -1;
 
   /// 文本区（[rect] 去掉内边距）。
-  Rect get _textRect => rect.deflate(CardMetrics.padding);
+  ///
+  /// 统一渲染管线 P1：走唯一度量模块，与编辑浮层同口径。
+  /// 与旧公式 `rect.deflate(CardMetrics.padding)` 逐项等价。
+  Rect get _textRect => layoutText(
+        boxW: rect.width,
+        boxH: rect.height,
+        fontSize: CardMetrics.fontSize,
+        lineHeight: CardMetrics.lineHeight,
+        pad: CardMetrics.padding,
+        mode: CanvasTextMode.multiTop,
+      ).textBox;
 
   @override
   bool hitTest(Offset world, double radius) {
