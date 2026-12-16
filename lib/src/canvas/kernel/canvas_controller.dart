@@ -10,6 +10,7 @@ import 'canvas_ai.dart';
 import 'canvas_camera.dart';
 import 'canvas_item_cache.dart';
 import 'canvas_document.dart';
+import 'canvas_edit_session.dart';
 import 'canvas_edge.dart';
 import 'canvas_insert_defaults.dart';
 import 'canvas_item.dart';
@@ -135,35 +136,29 @@ class CanvasController extends ChangeNotifier {
 
   // ───────────────────────── 文本编辑态（点选中→再点） ─────────────────────────
 
-  /// 正在编辑的 item id；null = 未在编辑。卡片与导图节点共用这一格。
-  String? _editingItemId;
-
-  /// 正在编辑的导图节点 id（null = 编辑的是卡片文本）。
-  String? _editingNodeId;
-
-  /// 编辑态的文本控制器（由 UI 层挂 TextField 用）。
-  TextEditingController? _textEditController;
+  /// 当前编辑会话；null = 未在编辑。编辑目标、文本控制器、原文字隐藏
+  /// 全部由它承载（见 [EditSession]），不再各存一个字段。
+  EditSession? _edit;
 
   /// 是否正在编辑。
-  bool get isEditing => _editingItemId != null;
+  bool get isEditing => _edit != null;
 
   /// 正在编辑的 item id（UI 层据此定位 overlay）。
-  String? get editingItemId => _editingItemId;
+  String? get editingItemId => _edit?.itemId;
 
   /// 正在编辑的导图节点 id（UI 层据此定位节点矩形 / 单选行输入）。
-  String? get editingNodeId => _editingNodeId;
+  String? get editingNodeId => _edit?.nodeId;
 
   /// 编辑态的文本控制器（UI 层绑定 TextField）。
-  TextEditingController? get textEditController => _textEditController;
+  TextEditingController? get textEditController => _edit?.controller;
 
   /// 进入卡片文本编辑态。非 CardItem 则忽略。
   void beginEdit(String itemId) {
     final CanvasItem? item = document.itemById(itemId);
     if (item is! CardItem) return;
-    if (_editingItemId != null) commitEdit();
-    _editingItemId = itemId;
-    _editingNodeId = null;
-    _textEditController = TextEditingController(text: item.text);
+    _beginSession(
+      EditSession(itemId: itemId, nodeId: null, initialText: item.text),
+    );
     notifyListeners();
   }
 
@@ -176,28 +171,34 @@ class CanvasController extends ChangeNotifier {
     if (item is! MindMapItem) return;
     final r = findMindNode(item.root, nodeId);
     if (r.node == null) return;
-    if (_editingItemId != null) commitEdit();
-    _editingItemId = itemId;
-    _editingNodeId = nodeId;
+    _beginSession(
+      EditSession(itemId: itemId, nodeId: nodeId, initialText: r.node!.text),
+    );
     // 隐藏原节点文字：浮层 TextField 会逐像素接管它的位置。
     item.hiddenTextNodeId = nodeId;
-    _textEditController = TextEditingController(text: r.node!.text);
     notifyListeners();
+  }
+
+  /// 开启新会话：已有会话则先提交（保存），再替换 ⇒ 任何时刻最多一个会话。
+  void _beginSession(EditSession session) {
+    if (_edit != null) commitEdit();
+    _edit = session;
   }
 
   /// 提交编辑（保存 + 退出编辑态）。文本没变则直接退出。
   void commitEdit() {
-    if (_editingItemId == null || _textEditController == null) return;
-    final String newText = _textEditController!.text;
-    final CanvasItem? item = document.itemById(_editingItemId!);
-    if (item is CardItem && _editingNodeId == null) {
+    final EditSession? edit = _edit;
+    if (edit == null) return;
+    final String newText = edit.controller.text;
+    final CanvasItem? item = document.itemById(edit.itemId);
+    if (item is CardItem && edit.nodeId == null) {
       final String oldText = item.text;
       if (oldText != newText) {
         item.text = newText;
-        document.updateCardText(_editingItemId!, oldText, newText);
+        document.updateCardText(edit.itemId, oldText, newText);
       }
-    } else if (item is MindMapItem && _editingNodeId != null) {
-      final r = findMindNode(item.root, _editingNodeId!);
+    } else if (item is MindMapItem && edit.nodeId != null) {
+      final r = findMindNode(item.root, edit.nodeId!);
       if (r.node != null && r.node!.text != newText) {
         final MindNode oldRoot = item.root.clone();
         r.node!.text = newText; // 就地改
@@ -242,15 +243,26 @@ class CanvasController extends ChangeNotifier {
   }
 
   void _endEdit() {
-    final CanvasItem? item = _editingItemId == null
-        ? null
-        : document.itemById(_editingItemId!);
+    final EditSession? edit = _edit;
+    if (edit == null) return;
+    final CanvasItem? item = document.itemById(edit.itemId);
     if (item is MindMapItem) item.hiddenTextNodeId = null;
-    _editingItemId = null;
-    _editingNodeId = null;
-    _textEditController?.dispose();
-    _textEditController = null;
+    _edit = null;
+    edit.dispose();
     notifyListeners();
+  }
+
+  /// 文档变动后校正编辑态（2026-12-13）：撤销/重做/删除可能让正在编辑的
+  /// 目标消失（item 被删、导图节点被移除）⇒ 直接收口，避免向幽灵对象写文本
+  /// 或让隐藏标记（hiddenTextNodeId）残留。
+  void _reconcileEdit() {
+    final EditSession? edit = _edit;
+    if (edit == null) return;
+    final CanvasItem? item = document.itemById(edit.itemId);
+    final bool stillThere = item is MindMapItem && edit.nodeId != null
+        ? findMindNode(item.root, edit.nodeId!).node != null
+        : item is CardItem && edit.nodeId == null;
+    if (!stillThere) _endEdit();
   }
 
   Rect? _marquee;
@@ -555,6 +567,7 @@ class CanvasController extends ChangeNotifier {
     document.undo();
     refreshStaleness();
     _pruneEdgeSelection();
+    _reconcileEdit();
     notifyListeners();
   }
 
@@ -562,6 +575,7 @@ class CanvasController extends ChangeNotifier {
     document.redo();
     refreshStaleness();
     _pruneEdgeSelection();
+    _reconcileEdit();
     notifyListeners();
   }
 
@@ -866,6 +880,7 @@ class CanvasController extends ChangeNotifier {
     _selectedItems.clear();
     // 删掉的可能是别人的输入 ⇒ 重算过期状态。
     refreshStaleness();
+    _reconcileEdit();
     notifyListeners();
   }
 
@@ -1277,7 +1292,6 @@ class CanvasController extends ChangeNotifier {
     } else if (item is MindMapItem) {
       beginMindNodeEdit(item.id, item.root.id);
     }
-    notifyListeners();
   }
 
   /// 点击（按下未移动）：Shift 加/减选；否则选中该 item，再点已选中的则进编辑。
@@ -1304,14 +1318,12 @@ class CanvasController extends ChangeNotifier {
       final Offset world = camera.screenToWorld(screen);
       if (item is CardItem) {
         beginEdit(item.id);
-        notifyListeners();
         return;
       }
       if (item is MindMapItem) {
         final MindNode? node = item.nodeAt(world);
         if (node != null) {
           beginMindNodeEdit(item.id, node.id);
-          notifyListeners();
           return;
         }
       }
