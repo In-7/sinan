@@ -50,14 +50,16 @@ void main() {
   Future<void> pump(
     WidgetTester tester, {
     required Brightness brightness,
+    LinearGradient? chromeGradient,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: brightness == Brightness.dark
             ? AppTheme.dark()
             : AppTheme.light(),
-        home: const WindowBase(
-          child: Column(
+        home: WindowBase(
+          chromeGradient: chromeGradient,
+          child: const Column(
             children: <Widget>[
               DragToMoveArea(
                 child: SizedBox(
@@ -129,6 +131,33 @@ void main() {
       );
     });
   }
+
+  testWidgets('彩色主题预设：在 Flutter 侧铺同色相微渐变；中性档不铺', (
+    WidgetTester tester,
+  ) async {
+    // 中性默认档（chromeGradient null）⇒ 不铺任何自绘底（仍由平台窗口铺纯色）。
+    await pump(tester, brightness: Brightness.light);
+    final DragToResizeArea neutral = tester.widget<DragToResizeArea>(
+      find.byType(DragToResizeArea),
+    );
+    expect(neutral.child, isNot(isA<DecoratedBox>()));
+
+    // 彩色预设 ⇒ WindowBase 在内容外包一层 DecoratedBox 铺渐变（平台窗口只能
+    // 铺纯色，渐变只能画在 Flutter 侧；Flutter 渐变默认开 dither ⇒ 无 8-bit 色带）。
+    final LinearGradient gradient = AppTheme.chromeGradient(
+      AppTheme.themePresets.first,
+      Brightness.light,
+    )!;
+    await pump(tester, brightness: Brightness.light, chromeGradient: gradient);
+    final DragToResizeArea colored = tester.widget<DragToResizeArea>(
+      find.byType(DragToResizeArea),
+    );
+    expect(colored.child, isA<DecoratedBox>());
+    final BoxDecoration deco =
+        (colored.child as DecoratedBox).decoration as BoxDecoration;
+    expect(deco.gradient, gradient);
+    expect(deco.color, isNull);
+  });
 
   testWidgets('缩放手柄只圈顶边三条（左右底该走系统原生边框）', (WidgetTester tester) async {
     await pump(tester, brightness: Brightness.dark);

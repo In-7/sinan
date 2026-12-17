@@ -647,6 +647,9 @@ class _ThemeSeedRow extends ConsumerWidget {
           ...AppTheme.themePresets.map(
             (Color seed) => _SeedDot(
               color: AppTheme.chromeColor(seed, brightness),
+              // 彩色预设实际染的是同色相微渐变（chromeGradient）；色点跟着显示
+              // 渐变，才「所见即所得」。
+              gradient: AppTheme.chromeGradient(seed, brightness),
               selected: settings.themeSeed == seed.toARGB32(),
               onTap: () => ref
                   .read(settingsProvider.notifier)
@@ -660,14 +663,19 @@ class _ThemeSeedRow extends ConsumerWidget {
 }
 
 /// 一颗预设色点：选中态用 `primary` 描边加粗，未选走 `outlineVariant` 细边。
+///
+/// [gradient] 非空时色点显示该渐变（彩色预设的同色相微渐变），否则用纯色
+/// [color]（中性默认档）。
 class _SeedDot extends StatelessWidget {
   const _SeedDot({
     required this.color,
     required this.selected,
     required this.onTap,
+    this.gradient,
   });
 
   final Color color;
+  final Gradient? gradient;
   final bool selected;
   final VoidCallback onTap;
 
@@ -681,6 +689,7 @@ class _SeedDot extends StatelessWidget {
         height: 28,
         decoration: BoxDecoration(
           color: color,
+          gradient: gradient,
           shape: BoxShape.circle,
           border: Border.all(
             color: selected ? scheme.primary : scheme.outlineVariant,

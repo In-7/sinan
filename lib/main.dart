@@ -326,18 +326,15 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
       // 桥已标记 deprecated，但 material_ui 1.11.1 仍在；当前无替代，
       // 移除前提是 appflowy 迁移到 material_ui——见下方 369 行更正说明。
       builder: (BuildContext context, Widget? child) {
-        // **窗口底 = 纯色**（§5.6；2026-09-22 定案）。它由**平台窗口**铺
+        // **窗口底**：中性档 = 纯色（§5.6；2026-09-22 定案），由**平台窗口**铺
         // （[WindowService.applyWindowBackground]），不在 Flutter 侧自绘 ⇒ 免掉
-        // 每帧一次全屏 fill。下面几句只解释"为什么是纯色而不是渐变"。
+        // 每帧一次全屏 fill。
         //
-        // ⚠️ **2026-09-22 由「微渐变」改成纯色**（用户实报色带后量化出来的账）：
-        // 那条渐变两端只差 **6~7 个 8-bit 台阶**（`#0D0C0A → #141310`，亮色同量级），
-        // 铺满全屏对角线 ⇒ **每 ~420px 一条**能看见的带。**台阶数 = 色带数**，所以只有
-        // 三条路：接受色带 / 抖动掉它 / 把台阶压到 1（= 纯色）。
-        // 窗口底不承载任何信息 ⇒ 取纯色。想再要渐变的味道，见 §5.6：必须**同时**
-        // 把它做成同 pass 抖动（`FragmentShader` 有序抖动），⛔ 独立噪点层治不了
-        // （已实测：摘掉它色带仍在，加回它色带更重）。渐变令牌
-        // `AppTheme.windowGradient` 与它的测试都留着，随时可回来。
+        // 彩色主题预设档（2026-12-17）：改为**同色相微渐变**，由 [WindowBase] 在
+        // Flutter 侧铺满整窗（平台窗口只能铺纯色）。此前 2026-09-22 的旧微渐变是
+        // 因「8-bit 色带」撤回的（两端差 6~7 级、铺满全屏对角线 ⇒ 每 ~420px 一条带）；
+        // 现在 Flutter 3.16+ 渐变默认开 dither（Impeller 也支持渐变抖动，实测
+        // 1400px 宽渐变同色带最长 6~8px 无可见色带），条带问题已解决。
         //
         // ⚠️ **窗口材质不做**：三端（Win/mac/Linux）观感完全一致，也不依赖 DWM
         // 合成是否成功。首帧之前的那一小段窗口仍是透明的。
@@ -347,6 +344,8 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
         // [WindowService.applyWindowBackground] 的说明。
         // chrome（环缝 / 标题条）：中性档走中性 ladder（观感与之前完全一致）；
         // 彩色档 = 预设色**本身**（亮色所见即所得）/ 该色相的算法暗色档（暗色）。
+        // 平台窗口只能铺纯色 ⇒ 这里铺的是渐变轴心色（也是首帧前的兜底色）；
+        // 彩色档的实际观感是下面 WindowBase 里铺的同色相微渐变。
         unawaited(
           WindowService.applyWindowBackground(
             brightness,
@@ -355,12 +354,15 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
         );
         // 窗口底 + 顶边/顶角缩放手柄都在 [WindowBase] 里——**一处管全窗口**，且它抽成
         // 具名件就是为了可测（这个 builder 在 `main.dart`、测不到）。取值、只圈顶边的
-        // 理由、以及"由微渐变改纯色"的那笔账，全写在那个类的文档里。
+        // 理由、以及"由微渐变改纯色、再改回同色相微渐变"的那笔账，全写在那个类的文档里。
+        // 彩色预设档（seed 非空）：同色相微渐变由 [WindowBase.chromeGradient] 铺满
+        // 整窗（平台窗口铺不了渐变）；中性默认档传 null ⇒ 仍走平台纯色。
         // ⚠️ [AppIconTheme] 不是装饰：tabler 图标自带一套独立 IconTheme、**不读
         // Material 的**，不桥接就恒定死黑（既不随明暗、也没有未激活的浅色）。
         // 完整病因与做法见该类的文档。
         return AppIconTheme(
           child: WindowBase(
+            chromeGradient: AppTheme.chromeGradient(seed, brightness),
             // ignore: deprecated_member_use
             child: MaterialUiCompatibilityBridge(child: child!),
           ),

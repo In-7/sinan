@@ -68,10 +68,10 @@ class AppTheme {
 
   /// **主题预设**（8 个**浅色**；默认档是中性、不在此表内，见 [chromeColor]）。
   ///
-  /// 亮色下 chrome（环缝 / 标题条）**直接取预设色本身** —— 所见即所得，**不走**
-  /// `primaryContainer`（M3 对极浅/极深的种子会钳制，钳了就不是"所选即所见"）。
-  /// 暗色由 `fromSeed(seed, dark)` 派生**同色相的暗色档**（算法给的对应值，
-  /// **不是**按百分比混合）。
+  /// 亮色下 chrome（环缝 / 标题条）以预设色**本身**为轴（不走 `primaryContainer`，
+  /// M3 对极浅/极深的种子会钳制），再以它做**同色相微渐变**（见 [chromeGradient]，
+  /// 2026-12-17）。暗色由 `fromSeed(seed, dark)` 派生**同色相的暗色档**（算法给的
+  /// 对应值，**不是**按百分比混合），同样做同色相微渐变。
   ///
   /// ⚠️ 预设**只染窗口 / 标题条**，不进 [ColorScheme]（2026-10-15 方案 B）：
   /// 强调色恒定包豪斯蓝，见类头部"强调色恒定"那段。选预设 = 选窗口染色，
@@ -102,6 +102,9 @@ class AppTheme {
   ///
   /// ⚠️ 这是**预设色唯一的落点**（2026-10-15 方案 B）：它染的是窗口自身，与
   /// [ColorScheme] 无关——强调色恒定包豪斯蓝，不随预设变（原因见类头部）。
+  ///
+  /// 彩色档另见 [chromeGradient]：**同色相微渐变**的轴向色（亮色即预设本色；
+  /// 暗色是同色相 tone 30）。中性默认档是纯色。
   static Color chromeColor(Color? seed, Brightness brightness) {
     if (seed == null) return windowBackground(brightness);
     // 亮色：**预设色本身**（所见即所得，零钳制）。
@@ -115,6 +118,41 @@ class AppTheme {
       seedColor: seed,
       brightness: Brightness.dark,
     ).primaryContainer;
+  }
+
+  /// 同色相微渐变的明度半幅（HSL lightness ±0.025）。
+  ///
+  /// 8 个预设实测：亮色两端仍落在 L\* ≈ 76.9~83.8（设计的 75~88 浅色档内）、
+  /// C\* ≤ 21.6；暗色以 tone 30 为轴同样 ±0.025，两端仍同色相。再大就会破坏
+  /// 「低饱和家族」的约定、且渐变更显眼。
+  static const double _chromeGradientLightnessDelta = 0.025;
+
+  /// **主题预设的窗口染色渐变**（2026-12-17）：同色相微渐变。
+  ///
+  /// - `seed == null`（中性默认档）⇒ **null**（仍走纯色 [windowBackground]）；
+  /// - 彩色档：以 [chromeColor] 为轴，**保色相/饱和度、HSL 明度上下各挪
+  ///   [_chromeGradientLightnessDelta]**（左上亮 → 右下暗）。两端色相相同、
+  ///   明度差 ≈ 4~5 L\*，是"有渐变味道但不喧宾夺主"的微渐变；
+  /// - 由 [WindowBase] 在 Flutter 侧铺满整窗（平台窗口只能铺纯色）；Flutter
+  ///   3.16+ 渐变默认开 dither，不会出现 8-bit 色带（实测 1400px 宽无条带）。
+  static LinearGradient? chromeGradient(Color? seed, Brightness brightness) {
+    if (seed == null) return null;
+    final HSLColor base = HSLColor.fromColor(chromeColor(seed, brightness));
+    final Color light = base
+        .withLightness(
+          (base.lightness + _chromeGradientLightnessDelta).clamp(0.0, 1.0),
+        )
+        .toColor();
+    final Color dark = base
+        .withLightness(
+          (base.lightness - _chromeGradientLightnessDelta).clamp(0.0, 1.0),
+        )
+        .toColor();
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: <Color>[light, dark],
+    );
   }
 
   /// **底层上的墨色**（图标 / 文字）：按底色明度**翻转**深/浅，不是百分比混合。

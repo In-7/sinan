@@ -66,10 +66,17 @@ import '../theme/app_theme.dart';
 /// 顶部难触发"正是这个方向）。要更厚/更薄，改 [_kNativeResizeBandDevicePx]（四边一起变，
 /// 但左右底是原生的、改不到 ⇒ 实际上只有顶边会动，所以**别动**）。
 class WindowBase extends StatelessWidget {
-  const WindowBase({super.key, required this.child});
+  const WindowBase({super.key, required this.child, this.chromeGradient});
 
   /// 应用本体（`main.dart` 传桥 + Navigator）。
   final Widget child;
+
+  /// 彩色主题预设的**同色相微渐变**（见 [AppTheme.chromeGradient]）。
+  ///
+  /// - null（中性默认档 / 未传）⇒ 不铺任何东西，窗口底仍由平台窗口铺纯色；
+  /// - 非空 ⇒ 在 Flutter 侧铺满整窗。**平台窗口只能铺纯色**，彩色主题的渐变
+  ///   只能在这一层画（Flutter 3.16+ 渐变默认开 dither，不会出色带）。
+  final LinearGradient? chromeGradient;
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +84,7 @@ class WindowBase extends StatelessWidget {
     // （见类文档里那段 `WM_NCCALCSIZE`）。
     final double edge =
         _kNativeResizeBandDevicePx / MediaQuery.devicePixelRatioOf(context);
+    final LinearGradient? gradient = chromeGradient;
     return DragToResizeArea(
       resizeEdgeSize: edge,
       enableResizeEdges: const <ResizeEdge>[
@@ -84,12 +92,19 @@ class WindowBase extends StatelessWidget {
         ResizeEdge.topLeft,
         ResizeEdge.topRight,
       ],
-      // ⚠️ **这里不再铺底色**（2026-09-23）：窗口自身已是不透明的
+      // ⚠️ **中性档这里不铺底色**（2026-09-23）：窗口自身已是不透明的
       // [AppTheme.windowBackground]（[WindowService.applyWindowBackground]）⇒
       // 铺底交给平台，省掉每帧一次全屏 fill。
+      // 彩色预设档例外（2026-12-17）：同色相微渐变只能在这里画（平台窗口只能
+      // 铺纯色）；平台那层仍铺渐变轴心色 [AppTheme.chromeColor] 作为首帧前兜底。
       // 🔧 **回退方案 C**（把自绘底加回来）的完整配方见 `docs/ui_rewrite_plan.md` §5.6
       // —— 未启用；一旦出现"露桌面 / 黑底"就照它装回（约 10 分钟，4 步）。
-      child: child,
+      child: gradient == null
+          ? child
+          : DecoratedBox(
+              decoration: BoxDecoration(gradient: gradient),
+              child: child,
+            ),
     );
   }
 }
