@@ -760,6 +760,31 @@ intrinsic 计算 ⇒ 整棵渲染树连带 `hasSize` 断言全炸（日志里几
 
 **何时可撤销**: 上游修好上述 5 点后整段删掉。
 
+### [2026-12-13] 补丁 29 — 改设置后标题字号/行高不跟（renderer 不随 blockComponentBuilders 重建）
+
+**问题**（用户报「设置 › 编辑器里的三个大小设置有问题」后实查）：改「正文字号」后
+正文跟着变、**标题块字号却停在旧值**（实测正文 17→24（`snap(17×1.4)=24` → 应为
+`snap(24×1.4)=34` 的 h2 仍 24）。同类：`CodeBlockComponentBuilder(typography)`、
+`ToggleBlockComponentBuilder(typography)`、图片块 `maxWidth`（列宽设置）也都
+捕获了旧的 `typography` / `contentWidth`。
+
+**根因**：`lib/src/editor/editor_component/service/editor.dart` 的
+`didUpdateWidget` 只在 `editorState.service != oldWidget.editorState.service`
+时才 `editorState.renderer = _renderer`（该条件几乎不成立）。而宿主
+`NoteEditorViewAppFlowy.build` 每次 settings 变化都会重建 `blockComponentBuilders`
+（`sinanBlockComponentBuilders(typography: typography, ...)`）——新表被忽略，
+renderer 一直拿着初始化时的旧 builder 闭包。上游 main 分支同款代码
+（2026-12-17 核对），未修。
+
+**改动**：`didUpdateWidget` 重建 renderer 的条件加上
+`|| widget.blockComponentBuilders != oldWidget.blockComponentBuilders`
+（Map 身份比较：宿主每次新建表 ⇒ 真；使用默认常量表时 ⇒ 假，不影响常规路径）。
+
+**闸门**：`test/notes/editor_size_settings_test.dart`：改字号后正文 17→24 且 h2
+24→34；改行高后正文 height 1.5→2.0（h2 固定 1.4 不跟）；改列宽后 maxWidth
+800→1008 且正文块左移 (1008−800)/2。**注意**：本补丁在 vendored 里，改完务必跑
+仓库根 `flutter test`。
+
 ### [2026-12-13] 补丁 28 — deleteText 负 index/length 断言崩溃（输入法连续标点）
 
 **问题**（用户实报）：在一句有大量连续标点（`我在这里。。。。。///；；；...`）的文字里

@@ -200,7 +200,7 @@ class _StreamViewState extends ConsumerState<StreamView> {
     // 宽窗（可用 ≥ 600）恒为 90 —— 与用户要的视觉一致。
     //
     // 笔记 / 画布**不参与**：它们本来就由 `AppSettings.contentWidth`
-    //（688 / 768 / 1008）按块居中收窄，再加页面留白是双重内缩。
+    //（728 / 800 / 1008）按块居中收窄，再加页面留白是双重内缩。
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double margin = ((constraints.maxWidth - 420) / 2).clamp(

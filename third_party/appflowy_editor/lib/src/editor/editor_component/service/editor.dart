@@ -277,7 +277,14 @@ class _AppFlowyEditorState extends State<AppFlowyEditor> {
 
     _updateValues();
 
-    if (editorState.service != oldWidget.editorState.service) {
+    // [sinan 补丁 29] 构建器表变了也要换 renderer。
+    // 上游只在 editorState.service 变化时才重建 renderer（几乎从不触发），
+    // 但宿主会随设置变化（字号 / 行高 / 列宽）重建 blockComponentBuilders——
+    // 这些 builder 闭包捕获了当时的 typography（标题档位样式与上间距、代码块 /
+    // 折叠块字号、图片块 maxWidth 等）。不换 renderer 就继续用旧 builder：
+    // 实测改字号后正文跟着变、标题却停在旧字号。
+    if (editorState.service != oldWidget.editorState.service ||
+        widget.blockComponentBuilders != oldWidget.blockComponentBuilders) {
       editorState.renderer = _renderer;
     }
 
