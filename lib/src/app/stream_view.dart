@@ -462,9 +462,14 @@ class _StreamViewState extends ConsumerState<StreamView> {
                       ),
                       child: Row(
                         children: <Widget>[
+                          // 放大镜走 iconSm(18) 而不是 iconXs(14)：14 框在 1.5 描边下
+                          // 实得只有 0.875px 描边 + 10.5px 墨形，亚像素抗锯齿发虚
+                          // （用户实报"看起来有点模糊"）；18 框 → 1.125 逻辑 px
+                          // （DPR1.5 下 1.69 物理 px）与 13.5px 墨形，清晰且与 11px 正文相称。
                           const tabler.Search(
-                            height: Tokens.iconXs,
-                            width: Tokens.iconXs,
+                            height: Tokens.iconSm,
+                            width: Tokens.iconSm,
+                            strokeWidth: Tokens.iconStroke,
                           ),
                           const SizedBox(width: Tokens.spaceSm),
                           Expanded(

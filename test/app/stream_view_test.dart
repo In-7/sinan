@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 import 'package:sinan/src/app/providers.dart';
 import 'package:sinan/src/app/stream_deck_view.dart';
 import 'package:sinan/src/app/stream_view.dart';
@@ -454,6 +455,21 @@ void main() {
     expect(search.height, 28, reason: '搜索框与按钮同高');
     expect(hint.center.dy, closeTo(search.center.dy, 0.5), reason: '占位符居中');
     expect(arch.center.dy, closeTo(search.center.dy, 0.5), reason: '归档标签对齐');
+
+    // 放大镜清晰度（2026-12-17 用户实报"看起来有点模糊"）：14 框（iconXs）
+    // 实得 0.875px 描边 + 10.5px 墨形（亚像素发虚）⇒ 钉在 iconSm(18)+iconStroke
+    // （1.125 逻辑 px 描边 ≈ DPR1.5 下 1.69 物理 px、墨形 13.5px）。
+    final Iterable<tabler.Search> searchIcons = tester.widgetList<tabler.Search>(
+      find.byType(tabler.Search),
+    );
+    expect(
+      searchIcons.any(
+        (tabler.Search i) =>
+            i.height == Tokens.iconSm && i.strokeWidth == Tokens.iconStroke,
+      ),
+      isTrue,
+      reason: '搜索框放大镜应走 iconSm(18)+iconStroke；14 框实得 0.875px 描边会发虚',
+    );
 
     final Rect count = tester.getRect(find.text('灵感 1 条'));
     expect(arch.center.dx, lessThan(search.center.dx), reason: '归档在最左');
