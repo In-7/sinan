@@ -99,6 +99,16 @@ final class _CanvasMenuConnectInsert extends _CanvasMenuAction {
 }
 
 class _CanvasViewState extends State<CanvasView> {
+  /// 指针是否悬在选中物体的**移动手柄**上（只影响 cursor；仅在翻转时 setState，
+  /// 每次 hover 移动都重建画布会把高频输入拖慢）。
+  bool _hoveringMoveHandle = false;
+
+  void _updateHover(Offset localPosition) {
+    final bool over = widget.controller.isOverMoveHandle(localPosition);
+    if (over == _hoveringMoveHandle) return;
+    setState(() => _hoveringMoveHandle = over);
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -147,6 +157,15 @@ class _CanvasViewState extends State<CanvasView> {
                   behavior: HitTestBehavior.opaque,
                   child: MouseRegion(
                     cursor: _cursorOf(controller),
+                    // 悬到顶边中点 ⠿ 移动手柄上 ⇒ cursor 变 move（可拖信号）；
+                    // 只在"是否落在手柄上"翻转时 setState，不随每像素 hover 重建。
+                    onHover: (PointerHoverEvent event) =>
+                        _updateHover(event.localPosition),
+                    onExit: (_) {
+                      if (_hoveringMoveHandle) {
+                        setState(() => _hoveringMoveHandle = false);
+                      }
+                    },
                     child: ColoredBox(
                       color: widget.backgroundColor,
                       // ⚠️ 裁剪**必须**加在这里，否则笔迹会画到相邻的列表栏上：
@@ -406,7 +425,11 @@ class _CanvasViewState extends State<CanvasView> {
 
   MouseCursor _cursorOf(CanvasController controller) =>
       switch (controller.tool) {
-        CanvasTool.select => SystemMouseCursors.basic,
+        // 悬在选中物体的移动手柄（顶边 ⠿）上 ⇒ move cursor，给"可拖"信号。
+        CanvasTool.select =>
+          _hoveringMoveHandle && controller.hasSelection
+              ? SystemMouseCursors.move
+              : SystemMouseCursors.basic,
         CanvasTool.pan => SystemMouseCursors.grab,
         // 十字光标：形状工具是"落点定框"的绘制行为（同笔），不是选择行为。
         CanvasTool.shape => SystemMouseCursors.precise,

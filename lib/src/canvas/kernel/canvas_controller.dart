@@ -1668,6 +1668,13 @@ class CanvasController extends ChangeNotifier {
   /// tap / drag 判定阈值（屏幕像素）：按下后移动不足这个距离即视为点击。
   static const double _tapSlop = 4;
 
+  /// [screenPoint]（屏幕坐标）是否落在选中集合的**移动手柄**（顶边中点 ⠿）上。
+  ///
+  /// 给视图层做 cursor 反馈用（悬停移动手柄时 cursor 变 `move`）：纯查询、无状态、
+  /// 不 notify。命中判据与拖拽起点 [_gripAtScreen] 同源（`hitMove`，半径 10px）。
+  bool isOverMoveHandle(Offset screenPoint) =>
+      _gripAtScreen(screenPoint)?.kind == _GripKind.move;
+
   /// 命中 [screenPoint]（屏幕）是否落在选中集合的手柄 / 旋转手柄上。
   ({_GripKind kind, CanvasHandle? handle})? _gripAtScreen(Offset screenPoint) {
     final List<CanvasItem> sel = _selectedItems;

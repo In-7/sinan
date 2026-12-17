@@ -665,13 +665,29 @@ class OverlayPainter extends CustomPainter {
     canvas.drawRect(square, border);
   }
 
-  /// 顶边中点的**移动手柄**：画成 ⠿ 六点（同笔记块 `tabler.GripVertical`
-  /// 的视觉语言）——让用户一眼认出"这是拖拽把手"，与笔记块手柄同语义。
-  /// 位置仍在顶边中点，命中半径不变（[CanvasHandles.hitMove] 按同一坐标）。
+  /// 顶边中点的**移动手柄**：白底药丸 + ⠿ 六点。
+  ///
+  /// 与四角手柄（白底方块）/ 旋转手柄（白底圆）同一套「白底 + accent 描边」的视觉
+  /// 语言。2026-12-17 之前是裸蓝点（6 颗 r=1.05 蓝点，无背板）——和选中框的 1.5px
+  /// 蓝线同色、还正好压在线中点 ⇒ 在深色画布上基本融进边框（用户实报"看不出来"）。
+  /// 白底在明暗画布上都能一眼读出，药丸 20×14 / 圆角 4（全局硬边语言），正好盖住
+  /// 顶边中点那一段描边。位置仍在顶边中点，命中半径不变（[CanvasHandles.hitMove]）。
   void _drawMoveHandle(Canvas canvas, Offset center, Color color) {
-    const double dx = 3.2;
-    const double dy = 3.2;
-    const double dotRadius = 1.05;
+    final RRect pill = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: center, width: 20, height: 14),
+      const Radius.circular(4),
+    );
+    canvas.drawRRect(pill, ui.Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawRRect(
+      pill,
+      ui.Paint()
+        ..color = color
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+    const double dx = 3.0;
+    const double dy = 3.4;
+    const double dotRadius = 1.4;
     final ui.Paint dot = ui.Paint()..color = color;
     for (final double x in <double>[-dx, dx]) {
       for (final double y in <double>[-dy, 0, dy]) {
