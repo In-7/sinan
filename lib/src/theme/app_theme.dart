@@ -79,15 +79,22 @@ class AppTheme {
   ///
   /// ⚠️ 预设必须挑**中等偏浅**（约 L\* 75~88）：面板卡亮色是 L\* 99 近白，
   /// 预设越接近白 ⇒ 环缝与白卡的明度差越小 ⇒ 环缝看不出来，"跟主题"就白做了。
+  ///
+  /// ## 2026-12-17 重配：同一明度 + 同一彩度的低饱和「暖灰家族」
+  /// 旧 8 色跨 L\* 70.6~83.7、C\* 10.5~39.4（雾蓝过重 / 浅琥珀过艳 / 灰蓝过灰，
+  /// 像不同调色板拼的）。现统一到 **L\* ≈ 80~81、C\* ≈ 15~19**（灰蓝 / 橄榄
+  /// 两个低彩度「微色」档留作差异选项，C* ~9~15），色相按 蓝→青→绿→黄→紫→陶
+  /// →灰蓝→橄榄 排开。贴「温暖的数字极简包豪斯」的低饱和纸感。
+  /// 闸门：`test/theme/theme_presets_test.dart`（L\* / C\* / 唯一性）。
   static const List<Color> themePresets = <Color>[
-    Color(0xFF7FB3D5), // 雾蓝
-    Color(0xFF8FCFC0), // 浅松石
-    Color(0xFFA8D5A2), // 浅苔绿
-    Color(0xFFE8C07D), // 浅琥珀
-    Color(0xFFD9A7C7), // 浅藕紫
-    Color(0xFFE3A9A0), // 浅陶土
-    Color(0xFFB7C4D6), // 浅雾灰蓝
-    Color(0xFFCBD5B4), // 浅橄榄
+    Color(0xFFACCEE6), // 雾蓝（L* 81.1 / C* 16.7）
+    Color(0xFFA3D3CB), // 浅松石（81.1 / 17.3）
+    Color(0xFFB8D0B4), // 浅苔绿（81.1 / 17.4）
+    Color(0xFFDCC6A6), // 浅琥珀（80.9 / 19.1）
+    Color(0xFFDEBDD4), // 浅藕紫（80.0 / 17.2）
+    Color(0xFFE7BDB4), // 浅陶土（80.0 / 17.1）
+    Color(0xFFBCCBD9), // 浅雾灰蓝（81.0 / 9.0）
+    Color(0xFFC8CCB0), // 浅橄榄（81.1 / 14.9）
   ];
 
   /// **底层（环缝 / 标题条）的色**：[seed] 为 null（中性默认档）走中性 ladder，
