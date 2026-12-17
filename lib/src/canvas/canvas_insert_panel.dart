@@ -1,13 +1,11 @@
 ﻿import 'dart:async';
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
-import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_popover.dart';
 import '../theme/focus_ring.dart';
 import '../theme/tokens.dart';
 import 'kernel/canvas_controller.dart';
-import 'kernel/canvas_insert_defaults.dart';
 import 'kernel/canvas_insert_spec.dart';
 import 'kernel/canvas_item.dart';
 
@@ -18,18 +16,16 @@ import 'kernel/canvas_item.dart';
 /// 出来的是**框选**——"矩形工具像假的"。现在选形状 = 进入 [CanvasTool.shape]：
 /// **按住拖拽定尺寸**，点一下则落一个默认大小；画完**停在形状工具**里可以接着画。
 /// 落账仍走既有命令（`_AddItem`），撤销栈不受影响。
+///
+/// 图片项也走统一入口 `controller.insertImageBlock()`：拾取器由宿主注入到控制
+/// 器（`pickImagePaths`），与右键「新建」/ 拉线落空 / 命令面板同一实现。
 class CanvasInsertButton extends StatelessWidget {
   const CanvasInsertButton({
     super.key,
     required this.controller,
-    required this.onInsertImage,
   });
 
   final CanvasController controller;
-
-  /// 插入图片：拾取文件 → 复制进数据目录 → 建 item。由宿主提供（它才拿得到
-  /// BuildContext 做错误提示）。
-  final Future<void> Function() onInsertImage;
 
   /// 面板固定宽度（同时供 [AppPopover] 做屏幕内钳制）。
   static const double panelWidth = 168;
@@ -77,7 +73,7 @@ class CanvasInsertButton extends StatelessWidget {
                   close();
                   // 拾取是异步的：先收起浮层（否则文件对话框会压在浮层上）；
                   // 有意不 await——这里只是发起，结果由宿主自己提示。
-                  unawaited(onInsertImage());
+                  unawaited(controller.insertImageBlock());
                 }),
                 specItem(CanvasInsertKind.mindMap, () {
                   controller.insertBlock(CanvasInsertKind.mindMap);
@@ -177,51 +173,3 @@ class _MenuItem extends StatelessWidget {
     );
   }
 }
-
-/// 从**已复制进数据目录**的文件插入一张图片，返回该 item。
-///
-/// 初始框按图片**像素宽高比**定（长边取 [CanvasInsertDefaults.imageLongEdge]
-/// 世界单位），所以不会把图拉变形；为此先解码一次（同时让首帧就画出真图，
-/// 不必等懒加载的下一帧）。世界尺寸固定，与插入时的缩放无关。
-///
-/// 路径约定：调用方负责把文件复制进应用数据目录（见 [NoteMediaService]），
-/// 传**绝对路径**进来——落盘时由 `MediaResolver` 换算成相对引用，画布因此自包含。
-Future<ImageItem> insertImageFromPath(
-  CanvasController controller,
-  String path, {
-  Offset screenOffset = Offset.zero,
-}) async {
-  const Size box = Size.square(CanvasInsertDefaults.imageLongEdge);
-  final Rect provisional = _centeredRectOf(controller, box, screenOffset);
-  final ImageItem item = ImageItem(rect: provisional, src: path);
-  await item.load(onLoaded: () {});
-
-  final ui.Image? img = item.image;
-  if (img != null && img.height > 0) {
-    final double height = box.width * img.height / img.width;
-    item.rect = Rect.fromCenter(
-      center: provisional.center,
-      width: box.width,
-      height: height,
-    );
-  }
-
-  controller.document.addItem(item);
-  controller.setTool(CanvasTool.select);
-  controller.selectItems(<CanvasItem>[item]);
-  return item;
-}
-
-/// 视口中心的矩形；[screenOffset] 按**屏幕**像素错开（一次插入多张时不重叠）。
-/// 注意这里是**位置**偏移（决定插在哪），保持屏幕口径；尺寸已改为世界固定值。
-Rect _centeredRectOf(
-  CanvasController controller,
-  Size world, [
-  Offset screenOffset = Offset.zero,
-]) => Rect.fromCenter(
-  center: controller.camera.screenToWorld(
-    controller.viewport.center(Offset.zero) + screenOffset,
-  ),
-  width: world.width,
-  height: world.height,
-);

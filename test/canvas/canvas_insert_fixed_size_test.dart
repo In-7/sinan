@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sinan/src/canvas/canvas_insert_panel.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_insert_defaults.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
@@ -46,7 +45,7 @@ void main() {
       final CanvasController c = CanvasController();
       c.setViewport(const Size(800, 600));
       c.camera.setScaleAt(Offset.zero, scale);
-      final ImageItem item = await insertImageFromPath(c, png.path);
+      final ImageItem item = await c.insertImageFromPath(png.path);
       widths.add(item.rect.width);
       expect(item.rect.width / item.rect.height, closeTo(2, 0.02));
       c.dispose();

@@ -326,9 +326,13 @@ class _CanvasViewState extends State<CanvasView> {
           case _CanvasMenuEdit():
             controller.beginEditOfSelection();
           case _CanvasMenuInsert(:final CanvasInsertKind kind):
-            controller.insertBlock(kind, worldPosition: world);
+            if (kind == CanvasInsertKind.image) {
+              unawaited(controller.insertImageBlock(worldPosition: world));
+            } else {
+              controller.insertBlock(kind, worldPosition: world);
+            }
           case _CanvasMenuConnectInsert(:final CanvasInsertKind kind):
-            controller.completeConnectDrop(kind);
+            unawaited(controller.completeConnectDrop(kind));
         }
       }),
     );
@@ -381,7 +385,7 @@ class _CanvasViewState extends State<CanvasView> {
           return;
         }
         if (action case _CanvasMenuConnectInsert(:final CanvasInsertKind kind)) {
-          widget.controller.completeConnectDrop(kind);
+          unawaited(widget.controller.completeConnectDrop(kind));
         }
       }),
     );

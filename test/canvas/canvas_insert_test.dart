@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sinan/src/canvas/canvas_insert_panel.dart';
 import 'package:sinan/src/canvas/kernel/canvas_controller.dart';
 import 'package:sinan/src/canvas/kernel/canvas_item.dart';
 
@@ -24,7 +23,7 @@ void main() {
       if (png.existsSync()) png.deleteSync();
     });
 
-    final ImageItem item = await insertImageFromPath(controller, png.path);
+    final ImageItem item = await controller.insertImageFromPath(png.path);
 
     expect(item.loaded, isTrue, reason: '插入时先解码一次，首帧就该看到真图');
     expect(
@@ -48,9 +47,8 @@ void main() {
       if (png.existsSync()) png.deleteSync();
     });
 
-    final ImageItem first = await insertImageFromPath(controller, png.path);
-    final ImageItem second = await insertImageFromPath(
-      controller,
+    final ImageItem first = await controller.insertImageFromPath(png.path);
+    final ImageItem second = await controller.insertImageFromPath(
       png.path,
       screenOffset: const Offset(24, 24),
     );

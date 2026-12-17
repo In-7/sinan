@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart' show HardwareKeyboard;
@@ -114,6 +115,13 @@ class CanvasController extends ChangeNotifier {
 
   /// AI 生成器（依赖倒置）：默认离线桩，可替换为网络后端。
   final AiGenerator generator;
+
+  /// 宿主注入的**图片拾取器**（弹文件选择器 + 复制进数据目录），返回要插入的
+  /// 绝对路径列表；空列表 = 用户取消。内核不碰文件选择器（依赖倒置，同
+  /// [newBlockId] / [generator]）。
+  ///
+  /// null（默认，纯逻辑测试 / 无宿主）⇒ 图片动作退回 [insertBlock] 的占位框。
+  Future<List<String>> Function()? pickImagePaths;
 
   // ───────────────────────── 工具与笔刷状态 ─────────────────────────
 
@@ -784,7 +792,10 @@ class CanvasController extends ChangeNotifier {
   ///
   /// [worldPosition] 为空时落在视口中心；传入时用调用方给的世界坐标（右键
   /// 落点）。尺寸一律取 [CanvasInsertDefaults] 的固定世界值，与缩放无关。
-  /// 图片是**占位框**（`src=''`）——文件拾取由宿主随后调 `onInsertImage`。
+  ///
+  /// **图片**：这里只落**占位框**（`src=''`）。要真正拾取图片请走
+  /// [insertImageBlock]（统一入口：有宿主拾取器时弹选择器落真图，没有才退回
+  /// 占位框）——右键「新建」/ 拉线落空 / 插入面板 / 命令面板都是走它。
   CanvasItem insertBlock(
     CanvasInsertKind kind, {
     Offset? worldPosition,
@@ -826,18 +837,119 @@ class CanvasController extends ChangeNotifier {
     return item;
   }
 
+  /// 从**已复制进数据目录**的文件插入一张图片，返回该 item（统一图片入口：
+  /// 插入面板 / 右键「新建」/ 拉线落空 / 命令面板都落在这里）。
+  ///
+  /// 初始框按图片**像素宽高比**定（长边取 [CanvasInsertDefaults.imageLongEdge]
+  /// 世界单位），所以不会把图拉变形；为此先解码一次（同时让首帧就画出真图，
+  /// 不必等懒加载的下一帧）。世界尺寸固定，与插入时的缩放无关。
+  ///
+  /// 落点：[worldCenter] 给定时落在该世界坐标；空时落视口中心，并可按
+  /// [screenOffset]（屏幕像素）错开多张。
+  ///
+  /// 路径约定：调用方负责把文件复制进应用数据目录（见 [NoteMediaService]），
+  /// 传**绝对路径**进来——落盘时由 `MediaResolver` 换算成相对引用，画布因此自包含。
+  Future<ImageItem> insertImageFromPath(
+    String path, {
+    Offset? worldCenter,
+    Offset screenOffset = Offset.zero,
+  }) async {
+    final ImageItem item = await _buildImageItem(
+      path,
+      worldCenter: worldCenter,
+      screenOffset: screenOffset,
+    );
+    document.addItem(item);
+    setTool(CanvasTool.select);
+    selectItems(<CanvasItem>[item]);
+    return item;
+  }
+
+  /// 构造图片 item 并先解码一次（调整成像素宽高比），**不落账**——由调用方
+  /// 决定何时 [CanvasDocument.addItem]（拉线落空要把它包进 batch 与连边一条撤销）。
+  Future<ImageItem> _buildImageItem(
+    String path, {
+    Offset? worldCenter,
+    Offset screenOffset = Offset.zero,
+  }) async {
+    const Size box = Size.square(CanvasInsertDefaults.imageLongEdge);
+    final Offset center = worldCenter ??
+        camera.screenToWorld(viewport.center(Offset.zero) + screenOffset);
+    final Rect provisional = Rect.fromCenter(
+      center: center,
+      width: box.width,
+      height: box.height,
+    );
+    final ImageItem item = ImageItem(rect: provisional, src: path);
+    await item.load(onLoaded: () {});
+
+    final ui.Image? img = item.image;
+    if (img != null && img.height > 0) {
+      final double height = box.width * img.height / img.width;
+      item.rect = Rect.fromCenter(
+        center: provisional.center,
+        width: box.width,
+        height: height,
+      );
+    }
+    return item;
+  }
+
+  /// 图片插入的统一入口（右键「新建」/ 拉线落空 / 插入面板 / 命令面板共用）。
+  ///
+  /// - 宿主导入了 [pickImagePaths]：弹拾取器，逐张落**真图**（[worldPosition]
+  ///   给定时以该世界坐标为落点、多张按世界偏移错开；否则落视口中心按屏幕
+  ///   像素错开）。取消（空列表）⇒ 什么都不建。
+  /// - 没注入（纯逻辑测试 / 无宿主）：退回 [insertBlock] 的占位框。
+  Future<void> insertImageBlock({Offset? worldPosition}) async {
+    final Future<List<String>> Function()? pick = pickImagePaths;
+    if (pick == null) {
+      insertBlock(CanvasInsertKind.image, worldPosition: worldPosition);
+      return;
+    }
+    final List<String> paths = await pick();
+    if (paths.isEmpty) return; // 用户取消
+    for (int i = 0; i < paths.length; i++) {
+      final Offset stagger = Offset(24.0 * i, 24.0 * i);
+      await insertImageFromPath(
+        paths[i],
+        worldCenter: worldPosition == null ? null : worldPosition + stagger,
+        screenOffset: stagger,
+      );
+    }
+  }
+
   /// 拉线落空后选定类型：在落点建块 + 从原节点连过来，**一条撤销命令**。
   ///
-  /// 用 [CanvasDocument.batch] 包住 insertBlock 与 addEdge——否则 Ctrl+Z
+  /// 用 [CanvasDocument.batch] 包住建块与 addEdge——否则 Ctrl+Z
   /// 只删边不删块（用户会以为撤销坏了）。
-  void completeConnectDrop(CanvasInsertKind kind) {
+  ///
+  /// 图片：宿主有 [pickImagePaths] 时先弹拾取器（异步）——取消则既不建块也
+  /// 不连边；选中则用第一张真图作新节点。
+  Future<void> completeConnectDrop(CanvasInsertKind kind) async {
     final ConnectDropRequest? req = _connectDropRequest;
     if (req == null) return;
     _connectDropRequest = null;
-    late final CanvasItem created;
     final CanvasItem source = req.from; // record 字段访问不做类型提升，先取局部。
+
+    ImageItem? picked;
+    if (kind == CanvasInsertKind.image && pickImagePaths != null) {
+      final List<String> paths = await pickImagePaths!();
+      if (paths.isEmpty) {
+        notifyListeners(); // 待定请求已清，通知 UI 刷新
+        return;
+      }
+      picked = await _buildImageItem(paths.first, worldCenter: req.world);
+    }
+
+    late final CanvasItem created;
     document.batch(() {
-      created = insertBlock(kind, worldPosition: req.world, silent: true);
+      if (picked != null) {
+        document.addItem(picked);
+        created = picked;
+      } else {
+        created = insertBlock(kind, worldPosition: req.world, silent: true);
+      }
       document.addEdge(
         CanvasEdge(
           fromItemId: source.id,

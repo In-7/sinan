@@ -17,10 +17,7 @@ void main() {
         home: Scaffold(
           body: Align(
             alignment: Alignment.topCenter,
-            child: CanvasInsertButton(
-              controller: c,
-              onInsertImage: () async {},
-            ),
+            child: CanvasInsertButton(controller: c),
           ),
         ),
       ),

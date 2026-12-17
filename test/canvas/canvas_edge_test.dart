@@ -463,7 +463,7 @@ void main() {
       expect(controller.document.items, hasLength(1), reason: '落空本身不建块');
 
       // 视图选「形状」⇒ 落点建块 + 自动连边。
-      controller.completeConnectDrop(CanvasInsertKind.shape);
+      await controller.completeConnectDrop(CanvasInsertKind.shape);
       expect(controller.pendingConnectDrop, isNull);
       expect(controller.document.items, hasLength(2));
       final CanvasItem created = controller.document.items.last;

@@ -14,7 +14,6 @@ import '../theme/tokens.dart';
 import 'canvas_color_slot_panel.dart';
 import 'canvas_edge_shape_panel.dart';
 import 'canvas_header_bar.dart';
-import 'canvas_insert_panel.dart';
 import 'canvas_tool_strip.dart';
 import 'canvas_view_bar.dart';
 import 'canvas_shape_panel.dart';
@@ -82,6 +81,30 @@ class _CanvasSurfaceState extends State<CanvasSurface> {
       GlobalKey<CanvasHeaderBarState>();
 
   @override
+  void initState() {
+    super.initState();
+    // 图片拾取是宿主能力（文件选择器 + 数据目录），注入给内核（依赖倒置）：
+    // 右键「新建」/ 拉线落空 / 插入面板 / 命令面板的「图片」都经它落真图。
+    widget.controller.pickImagePaths = _pickImagePaths;
+  }
+
+  @override
+  void didUpdateWidget(CanvasSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller != oldWidget.controller) {
+      oldWidget.controller.pickImagePaths = null;
+      widget.controller.pickImagePaths = _pickImagePaths;
+    }
+  }
+
+  @override
+  void dispose() {
+    // 控制器可能比本面板活得久（宿主持有），别留一个捕获了已销毁 State 的闭包。
+    widget.controller.pickImagePaths = null;
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final Brightness brightness = Theme.of(context).brightness;
@@ -133,7 +156,6 @@ class _CanvasSurfaceState extends State<CanvasSurface> {
                 onOpenNote: widget.onOpenNote,
                 center: CanvasToolStrip(
                   controller: widget.controller,
-                  onInsertImage: () => _insertImage(context, widget.controller),
                   onAiRun: widget.onAiRun,
                 ),
               ),
@@ -213,32 +235,21 @@ class _CanvasSurfaceState extends State<CanvasSurface> {
     }
   }
 
-  /// 插入图片：拾取（可多选）→ 复制进应用数据目录 → 逐张建 item。
+  /// 图片拾取器（注入给内核 [CanvasController.pickImagePaths]）：弹文件选择器
+  /// → 复制进应用数据目录 → 返回路径列表。
   ///
   /// 走 [NoteMediaService]（与笔记里的插图同一个落点 `<appSupport>/media/`）：
   /// 文件被复制进数据目录，画布因此**自包含**——源文件删了/挪了都不影响，
   /// 存 JSON 时再经 `MediaResolver` 写成相对引用（换机器也能打开）。
-  Future<void> _insertImage(
-    BuildContext context,
-    CanvasController controller,
-  ) async {
+  /// 失败时在这里统一提示（内核只消费路径，不碰 UI）。
+  Future<List<String>> _pickImagePaths() async {
     // 在 async gap 之前取出 messenger，避免跨 await 用 BuildContext。
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     try {
-      final List<String> paths = await NoteMediaService.pickAndStoreImages();
-      if (paths.isEmpty) return; // 用户取消
-      // 多选时逐张错开，避免全部叠在视口中心（看起来像只插了一张）。
-      for (int i = 0; i < paths.length; i++) {
-        await insertImageFromPath(
-          controller,
-          paths[i],
-          screenOffset: Offset(24.0 * i, 24.0 * i),
-        );
-      }
+      return await NoteMediaService.pickAndStoreImages();
     } on Object catch (e) {
-      if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('插入图片失败：$e')));
-      }
+      messenger.showSnackBar(SnackBar(content: Text('插入图片失败：$e')));
+      return const <String>[];
     }
   }
 

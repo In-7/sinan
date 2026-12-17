@@ -265,7 +265,12 @@ List<Command> _canvasInsertCommands(Ref ref) {
         run: (CommandContext _) async {
           final CanvasController? controller =
               currentCanvasController;
-          controller?.insertBlock(spec.kind);
+          if (controller == null) return;
+          if (spec.kind == CanvasInsertKind.image) {
+            await controller.insertImageBlock();
+          } else {
+            controller.insertBlock(spec.kind);
+          }
         },
       ),
   ];

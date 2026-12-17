@@ -22,14 +22,10 @@ class CanvasToolStrip extends StatelessWidget {
   const CanvasToolStrip({
     super.key,
     required this.controller,
-    this.onInsertImage,
     this.onAiRun,
   });
 
   final CanvasController controller;
-
-  /// 插入图片（拾取 + 落盘）。为 null 时按钮仍渲染但空实现。
-  final Future<void> Function()? onInsertImage;
 
   /// 跑一次 AI 指令；为 null（未在设置里启用）时按钮不渲染。
   final Future<void> Function(String instruction)? onAiRun;
@@ -114,10 +110,7 @@ class CanvasToolStrip extends StatelessWidget {
                 height: 20,
                 child: VerticalDivider(width: Tokens.spaceLg),
               ),
-              CanvasInsertButton(
-                controller: controller,
-                onInsertImage: onInsertImage ?? () async {},
-              ),
+              CanvasInsertButton(controller: controller),
               if (onAiRun != null) ...<Widget>[
                 const SizedBox(width: Tokens.spaceSm),
                 CanvasAiButton(onRun: onAiRun!),
