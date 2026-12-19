@@ -326,7 +326,7 @@ class _EditSelectionButton extends StatelessWidget {
         width: Tokens.iconMd,
         strokeWidth: 1.5,
       ),
-      tooltip: '编辑（再点一次 / Enter）',
+      tooltip: '编辑（再点一次）',
       onPressed: controller.beginEditOfSelection,
     );
   }

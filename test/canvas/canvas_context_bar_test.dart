@@ -32,7 +32,7 @@ void main() {
     return c;
   }
 
-  final Finder editButton = find.byTooltip('编辑（再点一次 / Enter）');
+  final Finder editButton = find.byTooltip('编辑（再点一次）');
 
   testWidgets('选中卡片：编辑按钮出现，点击进编辑态', (tester) async {
     final CanvasController c = await pumpSurface(tester);

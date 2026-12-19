@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:tabler_icons_next/tabler_icons_next.dart' as tabler;
 
 import 'canvas_controller.dart';
+import 'canvas_edit_session.dart';
 import 'canvas_insert_spec.dart';
 import 'canvas_item.dart';
 import 'canvas_typography.dart';
@@ -478,7 +479,6 @@ class _CardTextEditorState extends State<_CardTextEditor> {
   @override
   Widget build(BuildContext context) {
     final CanvasController controller = widget.controller;
-    final Color backgroundColor = widget.backgroundColor;
     final Color accentColor = widget.accentColor;
     final Color inkColor = widget.inkColor;
     final String? editId = controller.editingItemId;
@@ -494,18 +494,12 @@ class _CardTextEditorState extends State<_CardTextEditor> {
     final Rect worldRect = mind != null
         ? mind.nodeRect(nodeId!) ?? item.rect
         : item.rect;
-    final Offset topLeft = controller.camera.worldToScreen(worldRect.topLeft);
-    final Offset bottomRight = controller.camera.worldToScreen(worldRect.bottomRight);
-    final Rect screenRect = Rect.fromPoints(topLeft, bottomRight);
-
     final double scale = controller.camera.scale;
 
-    // ── 统一渲染管线 P2：导图编辑浮层走唯一度量模块 ──────────────────
-    // 旧 bug：字号只乘 cameraScale，漏了导图内部等比因子 s（mapTransform），
-    // 且靠 TextField.textAlignVertical.center 定位——静态却按
-    // (nodeHeight − fontSize×lineHeight)/2 手算居中。两套口径 ⇒ 置顶 + 变小。
-    // 现改为：k = s × cameraScale 统一缩放；用 layoutText 的 origin/lineBox
-    // 精确定位，裸 EditableText + SizedBox 钉死行盒。
+    // ── 统一渲染管线：编辑浮层与静态渲染走同一个 layoutText ──────────────
+    // 导图：k = 导图内部 s × cameraScale，origin/lineBox 精确定位单行。
+    // 卡片：落点 = rect.topLeft + padding（= CardItem.paint 里 area.topLeft），
+    // 宽 = rect 宽扣两侧 padding；字号/行高取 CardMetrics 同一份常量。
     final CanvasTextLayout? mindMetrics = mind == null
         ? null
         : layoutText(
@@ -516,26 +510,47 @@ class _CardTextEditorState extends State<_CardTextEditor> {
             pad: MindMapMetrics.textPadding,
             mode: CanvasTextMode.singleCentered,
           );
+    final CanvasTextLayout? cardMetrics = mind != null
+        ? null
+        : layoutText(
+            boxW: item.rect.width,
+            boxH: item.rect.height,
+            fontSize: CardMetrics.fontSize,
+            lineHeight: CardMetrics.lineHeight,
+            pad: CardMetrics.padding,
+            mode: CanvasTextMode.multiTop,
+          );
     final double innerS = mind?.mapTransform().scale ?? 1;
     final double k = innerS * scale;
     final double fontSize = isNode
         ? MindMapMetrics.fontSize * k
-        : 14 * scale;
+        : CardMetrics.fontSize * scale;
 
-    // 导图：左缘 / 顶部 / 行盒全部按 mindMetrics × k 精确对齐静态段落；
-    // 卡片：保持原有带边框样式（select→再点编辑），形态不变。
-    final double left = mindMetrics == null
-        ? screenRect.left
-        : screenRect.left + mindMetrics.textBox.left * k;
-    final double top = mindMetrics == null
-        ? screenRect.top
-        : screenRect.top + mindMetrics.origin.dy * k;
-    final double width = mindMetrics == null
-        ? screenRect.width
-        : mindMetrics.textBox.width * k;
-    final double height = mindMetrics == null
-        ? screenRect.height
-        : mindMetrics.lineBox * k; // 单行行盒；SizedBox 钉死，不再靠 center
+    double left;
+    double top;
+    double width;
+    double? height;
+    if (mindMetrics != null) {
+      final Offset topLeft = controller.camera.worldToScreen(worldRect.topLeft);
+      final Offset bottomRight = controller.camera.worldToScreen(
+        worldRect.bottomRight,
+      );
+      final Rect screenRect = Rect.fromPoints(topLeft, bottomRight);
+      left = screenRect.left + mindMetrics.textBox.left * k;
+      top = screenRect.top + mindMetrics.origin.dy * k;
+      width = mindMetrics.textBox.width * k;
+      height = mindMetrics.lineBox * k; // 单行行盒；SizedBox 钉死，不再靠 center
+    } else {
+      final CanvasTextLayout metrics = cardMetrics!;
+      final Offset origin = controller.camera.worldToScreen(
+        item.rect.topLeft + metrics.origin,
+      );
+      left = origin.dx;
+      top = origin.dy;
+      width = metrics.textBox.width * scale;
+      // 多行编辑：高度不钉死，由内容撑高（提交后卡片按文本自动长高）。
+      height = null;
+    }
 
     return Positioned(
       left: left,
@@ -551,6 +566,9 @@ class _CardTextEditorState extends State<_CardTextEditor> {
                 controller.cancelEdit();
                 return KeyEventResult.handled;
               }
+              final bool modifier =
+                  HardwareKeyboard.instance.isControlPressed ||
+                  HardwareKeyboard.instance.isMetaPressed;
               // 导图节点模式：结构操作优先于普通文本提交。
               final String? editingNodeId = controller.editingNodeId;
               if (editingNodeId != null) {
@@ -572,8 +590,7 @@ class _CardTextEditorState extends State<_CardTextEditor> {
                   }
                   return KeyEventResult.handled;
                 }
-                if (event.logicalKey == LogicalKeyboardKey.enter &&
-                    !HardwareKeyboard.instance.isControlPressed) {
+                if (event.logicalKey == LogicalKeyboardKey.enter && !modifier) {
                   controller.commitEdit();
                   final String? nextId = controller.editMindNode(
                     'sibling',
@@ -593,48 +610,42 @@ class _CardTextEditorState extends State<_CardTextEditor> {
                   return KeyEventResult.handled;
                 }
               }
-              if (event.logicalKey == LogicalKeyboardKey.enter &&
-                  !HardwareKeyboard.instance.isControlPressed) {
+              // 卡片多行编辑：Enter 是换行（交给 TextField），Ctrl/Cmd+Enter 才
+              // 提交；导图节点普通 Enter 已在上面处理成同级节点。
+              if (modifier && event.logicalKey == LogicalKeyboardKey.enter) {
                 controller.commitEdit();
                 return KeyEventResult.handled;
               }
-              // 格式快捷键：Ctrl+B/I/U
-              if (HardwareKeyboard.instance.isControlPressed) {
-                final TextEditingController? textCtrl = controller.textEditController;
+              // 卡片行内 markdown：Ctrl/Cmd+B 粗体、Ctrl/Cmd+I 斜体（toggle）。
+              // 定界符由编辑态 span 隐藏 ⇒ 所见即所得。导图节点是纯文本（静态
+              // 不解析 markdown）⇒ 不给快捷键；U 没有对应语法，去掉（旧版插
+              // 的 `__` 静态渲染根本不认，是假的）。
+              if (editingNodeId == null && modifier) {
+                final TextEditingController? textCtrl =
+                    controller.textEditController;
                 if (textCtrl == null) return KeyEventResult.ignored;
-                final TextSelection sel = textCtrl.selection;
-                if (!sel.isValid) return KeyEventResult.ignored;
-                final String text = textCtrl.text;
-                final int start = sel.start;
-                final int end = sel.end;
-                String marker = '';
+                String? marker;
                 if (event.logicalKey == LogicalKeyboardKey.keyB) {
                   marker = '**';
                 } else if (event.logicalKey == LogicalKeyboardKey.keyI) {
                   marker = '*';
-                } else if (event.logicalKey == LogicalKeyboardKey.keyU) {
-                  marker = '__';
-                } else {
-                  return KeyEventResult.ignored;
                 }
-                // 插入 markdown 标记
-                final String newText = text.replaceRange(
-                  start,
-                  end,
-                  '$marker${text.substring(start, end)}$marker',
-                );
-                textCtrl.text = newText;
-                textCtrl.selection = TextSelection.collapsed(
-                  offset: end + marker.length * 2,
-                );
-                return KeyEventResult.handled;
+                if (marker != null) {
+                  textCtrl.value = toggleMarkdownMarker(textCtrl.value, marker);
+                  return KeyEventResult.handled;
+                }
               }
             }
             return KeyEventResult.ignored;
           },
           // 导图节点：裸 EditableText（无 InputDecorator 的 content-height 口径），
           // 行盒由外层 SizedBox(height) 钉死、垂直位置由 layoutText.origin 算好，
-          // 与静态 ui.Paragraph 逐像素一致。卡片保留 TextField 的带框样式。
+          // 与静态 ui.Paragraph 逐像素一致。
+          //
+          // 卡片：透明无边框的多行 TextField —— 位置/字号/行高/padding 与静态
+          // `CardItem.paint` 同源（layoutText + CardMetrics），底层静态文字由
+          // `CardItem.hideText` 隐藏 ⇒ 编辑时看到的就是卡片本身（旧版 2px 蓝框 +
+          // 内缩 + 单行横向滚动，编辑态与呈现态完全不是一回事）。
           child: isNode
               ? EditableText(
                   key: const ValueKey<String>('mind-node-editor'),
@@ -658,30 +669,26 @@ class _CardTextEditorState extends State<_CardTextEditor> {
                   key: const ValueKey<String>('card-text-editor'),
                   controller: controller.textEditController,
                   autofocus: true,
-                  textAlignVertical: TextAlignVertical.top,
+                  maxLines: null,
+                  keyboardType: TextInputType.multiline,
                   style: TextStyle(
                     fontSize: fontSize,
                     color: inkColor,
-                    height: 1.4,
+                    height: CardMetrics.lineHeight,
                     fontFeatures: kCanvasPalt,
+                    letterSpacing: 0,
                   ),
-                  decoration: InputDecoration(
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: BorderSide(color: accentColor, width: 2),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: BorderSide(color: accentColor, width: 2),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: BorderSide(color: accentColor, width: 2),
-                    ),
-                    contentPadding: EdgeInsets.all(8 * scale),
-                    fillColor: backgroundColor,
-                    filled: true,
-                    isDense: true,
+                  cursorColor: accentColor,
+                  decoration: const InputDecoration(
+                    isCollapsed: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    errorBorder: InputBorder.none,
+                    focusedErrorBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
+                    filled: false,
                   ),
                   onTapOutside: (_) => controller.commitEdit(),
                 ),

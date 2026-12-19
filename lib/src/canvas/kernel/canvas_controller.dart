@@ -165,8 +165,17 @@ class CanvasController extends ChangeNotifier {
     final CanvasItem? item = document.itemById(itemId);
     if (item is! CardItem) return;
     _beginSession(
-      EditSession(itemId: itemId, nodeId: null, initialText: item.text),
+      EditSession(
+        itemId: itemId,
+        nodeId: null,
+        initialText: item.text,
+        // 卡片静态渲染走 RichTextParser（markdown 行内样式）⇒ 编辑态同语法
+        // 所见即所得（定界符隐藏、强调段直接上样式）。
+        markdown: true,
+      ),
     );
+    // 隐藏原静态文字：编辑浮层与静态段落逐像素同口径接管文字区，不隐藏会叠影。
+    item.hideText = true;
     notifyListeners();
   }
 
@@ -202,8 +211,27 @@ class CanvasController extends ChangeNotifier {
     if (item is CardItem && edit.nodeId == null) {
       final String oldText = item.text;
       if (oldText != newText) {
+        final Rect oldRect = item.rect;
         item.text = newText;
-        document.updateCardText(edit.itemId, oldText, newText);
+        // 卡片随内容长高（多行/长文提交后不被 clipRect 裁掉）：只增不减（缩短
+        // 不回缩，避免手动拉大的卡片被文字一提交就弹回去）。与文本同一条撤销命令。
+        final double needed =
+            CardMetrics.padding * 2 + item.measureTextHeight(newText);
+        if (needed > item.rect.height) {
+          item.rect = Rect.fromLTWH(
+            item.rect.left,
+            item.rect.top,
+            item.rect.width,
+            needed.ceilToDouble(),
+          );
+        }
+        document.updateCardText(
+          edit.itemId,
+          oldText,
+          newText,
+          oldRect: oldRect,
+          newRect: item.rect,
+        );
       }
     } else if (item is MindMapItem && edit.nodeId != null) {
       final r = findMindNode(item.root, edit.nodeId!);
@@ -255,6 +283,7 @@ class CanvasController extends ChangeNotifier {
     if (edit == null) return;
     final CanvasItem? item = document.itemById(edit.itemId);
     if (item is MindMapItem) item.hiddenTextNodeId = null;
+    if (item is CardItem) item.hideText = false;
     _edit = null;
     edit.dispose();
     notifyListeners();
@@ -833,6 +862,9 @@ class CanvasController extends ChangeNotifier {
       setTool(CanvasTool.select);
       selectItems(<CanvasItem>[item]);
       notifyListeners();
+      // 新建卡片立即进入编辑（落下来就能写字，不用再点一下）。silent 路径
+      // （拉线落空/程序化建块）不自动聚焦，免得抢焦点。
+      if (kind == CanvasInsertKind.card) beginEdit(item.id);
     }
     return item;
   }

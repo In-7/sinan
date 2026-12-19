@@ -405,14 +405,30 @@ class CanvasDocument {
   }
 
   /// 更新卡片文本（双击编辑后落账）。与 [setItemGroupIds] 同范式：
-  /// 调用方**先就地改** [CardItem.text]，再把改动交进来。
+  /// 调用方**先就地改** [CardItem.text]（以及多行提交时的自动长高 rect），再把
+  /// 改动交进来。
   ///
-  /// 文本没真变不入栈（编辑器可能触发多次提交）。
-  void updateCardText(String id, String oldText, String newText) {
-    if (oldText == newText) return;
+  /// 文本与矩形都没真变不入栈（编辑器可能触发多次提交）。矩形与文本同属一条
+  /// 命令 ⇒ 一次撤销把「文本 + 长高」一起回退（不会出现"字退回来了、卡还长着"）。
+  void updateCardText(
+    String id,
+    String oldText,
+    String newText, {
+    Rect? oldRect,
+    Rect? newRect,
+  }) {
+    if (oldText == newText && oldRect == newRect) return;
     final CanvasItem? item = _items[id];
     if (item is! CardItem) return;
-    _push(_UpdateCardText(id, oldText, newText));
+    _push(
+      _UpdateCardText(
+        id,
+        oldText,
+        newText,
+        oldRect: oldRect,
+        newRect: newRect,
+      ),
+    );
     revision++;
   }
 
@@ -1012,23 +1028,40 @@ class _SetItemGroupIds extends CanvasCommand {
 }
 
 /// 更新卡片文本 = 一条命令（按 id 寻址、纯值，与 [_SetItemGroupIds] 同结构）。
+///
+/// 2026-12-17：多行提交时卡片会按文本自动长高 ⇒ 命令同时带上改前/改后的 rect
+/// （可选，旧调用方只传文本也照常工作）。撤销/重做把文本与高度一并回滚。
 class _UpdateCardText extends CanvasCommand {
-  const _UpdateCardText(this.id, this.oldText, this.newText);
+  const _UpdateCardText(
+    this.id,
+    this.oldText,
+    this.newText, {
+    this.oldRect,
+    this.newRect,
+  });
 
   final String id;
   final String oldText;
   final String newText;
+  final Rect? oldRect;
+  final Rect? newRect;
 
   @override
   void undo(CanvasDocument document) {
     final CanvasItem? item = document._items[id];
-    if (item is CardItem) item.text = oldText;
+    if (item is! CardItem) return;
+    item.text = oldText;
+    final Rect? rect = oldRect;
+    if (rect != null) item.rect = rect;
   }
 
   @override
   void redo(CanvasDocument document) {
     final CanvasItem? item = document._items[id];
-    if (item is CardItem) item.text = newText;
+    if (item is! CardItem) return;
+    item.text = newText;
+    final Rect? rect = newRect;
+    if (rect != null) item.rect = rect;
   }
 }
 

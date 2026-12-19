@@ -616,6 +616,12 @@ class CardItem extends CanvasItem {
   /// 卡片文本（运行时副本）。**可变**：编辑时就地改。
   String text;
 
+  /// 编辑态隐藏静态文字（运行时专用，**不入序列化**）。
+  ///
+  /// 与导图的 `hiddenTextNodeId` 同思路：编辑浮层逐像素接管文字区（同口径
+  /// `layoutText` + 同字体行高），底层若还画旧文字就会与新输入叠成重影。
+  bool hideText = false;
+
   /// 语义色槽位（覆盖基类的统一读写口）；`null` = 跟随主题墨色。
   @override
   CanvasColorSlot? colorSlot;
@@ -649,6 +655,30 @@ class CardItem extends CanvasItem {
       mode: CanvasTextMode.multiTop,
     ).textBox;
     return local.shift(rect.topLeft);
+  }
+
+  /// [value] 在当前卡片宽度（世界单位）下排版后的段落高度。
+  ///
+  /// 与 [paint] / `_layout` 用同一解析器与字号行高 ⇒ 编辑提交时按它把卡片
+  /// **自动长高**（只增不减），多行/长文不会被 `clipRect` 裁掉。
+  double measureTextHeight(String value) {
+    final double width = math.max(1, rect.width - CardMetrics.padding * 2);
+    final ui.Paragraph paragraph = RichTextParser.parse(
+      value,
+      ui.TextStyle(
+        fontSize: CardMetrics.fontSize,
+        fontFeatures: kCanvasPalt,
+      ),
+      width,
+      paragraphStyle: ui.ParagraphStyle(
+        fontSize: CardMetrics.fontSize,
+        height: CardMetrics.lineHeight,
+        textAlign: ui.TextAlign.left,
+      ),
+    );
+    final double height = paragraph.height;
+    paragraph.dispose();
+    return height;
   }
 
   @override
@@ -689,7 +719,7 @@ class CardItem extends CanvasItem {
         ..strokeWidth = 1,
     );
 
-    if (text.isNotEmpty) {
+    if (text.isNotEmpty && !hideText) {
       final Rect area = _textRect;
       // 裁到文本区：文字超出卡片高度时不该画到卡片外面去。
       canvas.save();
