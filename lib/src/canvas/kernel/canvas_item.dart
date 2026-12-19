@@ -189,8 +189,10 @@ abstract class CanvasItem {
   /// 将来若分组框不可连，[CanvasGroupItem] 覆写 false 即可（UI 自动跟随）。
   bool get canBind => true;
 
-  /// 是否可缩放。标杆都有 per-type 开关（tldraw `canResize`、FigJam 逐类型表、
-  /// Heptabase 卡片自动生长）——本项目当前全部可缩，默认 true 留口。
+  /// 是否可缩放（角点手柄）。默认 true；**思维导图覆写 false**——它改成固定
+  /// 世界字号/节点尺寸的树布局（rect 由布局自动适配），拖框不再缩放内容。
+  /// 叠加选择里只要有一个不可缩的块就整组不画角点手柄（见 `_gripAtScreen` /
+  /// `OverlayPainter`）——免得把固定尺寸块「缩放」成空壳。
   bool get canResize => true;
 
   /// 文本编辑形态。Card 是整卡文本、MindMap 是节点级——形态不同不能合成 bool。
@@ -574,8 +576,10 @@ abstract final class CardMetrics {
   /// 文本与卡片边缘的间距。
   static const double padding = 8;
 
-  static const double fontSize = 14;
-  static const double lineHeight = 1.4;
+  /// 正文世界字号：统一走 [CanvasBlockText.bodySize]（14）/ 行高 1.4。
+  /// 与导图节点同一档 ⇒ 同相机缩放下卡片与导图文字一样大。
+  static const double fontSize = CanvasBlockText.bodySize;
+  static const double lineHeight = CanvasBlockText.bodyLineHeight;
 
   /// [CanvasItem.paint] 没给 ink 时的兜底（导出 / AI 路径 ⇒ "白纸黑墨"口径）。
   static const ui.Color fallbackInk = ui.Color(0xFF1F1F1F);
@@ -880,10 +884,18 @@ class CanvasGroupItem extends CanvasItem {
       return _labelParagraphCache!;
     }
     final ui.ParagraphBuilder builder = ui.ParagraphBuilder(
-      ui.ParagraphStyle(textAlign: ui.TextAlign.left, fontSize: 12),
+      ui.ParagraphStyle(
+        textAlign: ui.TextAlign.left,
+        fontSize: CanvasBlockText.labelSize,
+        height: CanvasBlockText.labelLineHeight,
+      ),
     );
     builder.pushStyle(
-      ui.TextStyle(color: color, fontSize: 12, fontFeatures: kCanvasPalt),
+      ui.TextStyle(
+        color: color,
+        fontSize: CanvasBlockText.labelSize,
+        fontFeatures: kCanvasPalt,
+      ),
     );
     builder.addText(label);
     final ui.Paragraph p = builder.build();

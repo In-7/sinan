@@ -552,6 +552,11 @@ class OverlayPainter extends CustomPainter {
       ..style = ui.PaintingStyle.stroke
       ..strokeWidth = 1.5;
     if (selectedItems.isNotEmpty) {
+      // 角点缩放手柄只在所选块都允许缩放（canResize）时画。导图固定世界字号/
+      // 节点尺寸 ⇒ canResize=false ⇒ 只留选中框 + 移动/旋转手柄，不画四角方块。
+      final bool resizable = selectedItems.every(
+        (CanvasItem it) => it.canResize,
+      );
       if (selectedItems.length == 1) {
         final CanvasItem item = selectedItems.single;
         final List<Offset> corners = CanvasHandles.rotatedCorners(
@@ -559,8 +564,10 @@ class OverlayPainter extends CustomPainter {
           item.angle,
         ).map(camera.worldToScreen).toList(growable: false);
         _drawPolygon(canvas, corners, outline);
-        for (final Offset c in corners) {
-          _drawHandle(canvas, c, color);
+        if (resizable) {
+          for (final Offset c in corners) {
+            _drawHandle(canvas, c, color);
+          }
         }
         final Offset topMid = (corners[0] + corners[1]) / 2;
         _drawMoveHandle(canvas, topMid, color); // 移动手柄⠿（顶边中点）
@@ -578,8 +585,10 @@ class OverlayPainter extends CustomPainter {
             .map(camera.worldToScreen)
             .toList(growable: false);
         _drawPolygon(canvas, corners, outline);
-        for (final Offset c in corners) {
-          _drawHandle(canvas, c, color);
+        if (resizable) {
+          for (final Offset c in corners) {
+            _drawHandle(canvas, c, color);
+          }
         }
         final Offset topMid = (corners[0] + corners[1]) / 2;
         _drawMoveHandle(canvas, topMid, color); // 移动手柄⠿（顶边中点）

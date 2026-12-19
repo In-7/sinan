@@ -38,6 +38,11 @@ void main() {
     expect(mind.linkTargetId, isEmpty);
     expect(mind.textEdit, CanvasTextEditKind.mindNode,
         reason: '导图是节点级编辑，不能与整卡合并成一个 bool');
+    expect(
+      mind.canResize,
+      isFalse,
+      reason: '导图固定世界字号/节点尺寸（布局自动适配 rect）⇒ 不开放角点缩放',
+    );
   });
 
   test('分组框/图片：无库身份、无文本编辑（能力默认值未被误覆写）', () {

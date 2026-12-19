@@ -95,8 +95,10 @@ abstract final class MindMapMetrics {
   /// 节点内文本左右留白。
   static const double textPadding = 8;
 
-  static const double fontSize = 13;
-  static const double lineHeight = 1.3;
+  /// 文本世界字号/行高统一走 [CanvasBlockText.bodySize]（14 / 1.4）：
+  /// 与卡片同档、且**不随 rect 缩放** ⇒ 同一相机缩放下两者文字一样大。
+  static const double fontSize = CanvasBlockText.bodySize;
+  static const double lineHeight = CanvasBlockText.bodyLineHeight;
 
   static const double radius = 8;
 
@@ -170,10 +172,15 @@ Rect _rectFromJson(List<dynamic> j) => Rect.fromLTRB(
 /// 命中/撤销开销——那正是"思维导图复用卡片会太大"的根因。内部节点是轻量
 /// [MindNode]（树），整张图作为**一个**画布 item 参与拖动/缩放/选中/连线。
 ///
-/// ## 坐标：自然坐标 + 等比映射
-/// [layoutMindMap] 在自然坐标下算出内容尺寸；绘制时按 [rect] **等比**缩放并居中
-/// （非等比会把节点拉变形）⇒ 用户缩放整张图解——拖动改 [rect] 位置、
-/// 角点手柄改尺寸，都走既有 item 交互，无需专门代码。
+/// ## 坐标：自然坐标 == 世界坐标（2026-12-17 起**不再按 rect 等比缩放**）
+/// [layoutMindMap] 直接在**世界单位**下排版：节点 132×38、正文 14px/1.4 都是
+/// 固定世界尺寸（与卡片同一档，统一令牌 [CanvasBlockText]）⇒ 同一相机缩放下
+/// 卡片与导图文字一样大、能一起看完；缩放只由相机管，不随 rect / 树变大变小。
+/// 内容在 rect 内居中；树变大（加节点）或旧存档 rect 偏小时由
+/// [ensureRectFitsLayout] 把 rect 撑到能装下布局。
+///
+/// 因此导图**不可角点缩放**（[canResize] = false）：拖框改尺寸只动空壳没有意义，
+/// 要看全/放大走相机缩放或「适合内容」。
 class MindMapItem extends CanvasItem {
   MindMapItem({
     super.id,
@@ -195,6 +202,10 @@ class MindMapItem extends CanvasItem {
   @override
   CanvasTextEditKind get textEdit => CanvasTextEditKind.mindNode;
 
+  /// 导图内容固定世界尺寸（字号/节点不随 rect 缩放）⇒ 不开放角点缩放。
+  @override
+  bool get canResize => false;
+
   MindMapLayout? _layoutCache;
 
   /// 编辑态下隐藏文字的节点 id（浮层 TextField 接管绘制，避免两层文字叠加）。
@@ -207,25 +218,37 @@ class MindMapItem extends CanvasItem {
   /// 节点/文本/结构变化后调用：下次绘制重算布局。
   void invalidateLayout() => _layoutCache = null;
 
-  /// 绘制用的「自然坐标 → 世界坐标」等比变换参数（与 [paint] 同一套公式）。
-  /// 节点命中、编辑浮层定位都必须复用它，否则缩放后点不中。
+  /// 绘制/命中/编辑浮层共用的「自然坐标 → 世界坐标」变换。
+  ///
+  /// 2026-12-17：**scale 恒为 1**（自然坐标即世界坐标——字号/节点尺寸固定，不随
+  /// rect 缩放）。`origin` 只负责把布局在 rect 内居中。保留 `scale` 字段是为了
+  /// 让 `nodeAt` / `nodeRect` / 编辑浮层继续用同一套乘除公式（未来若某类视图要
+  /// 恢复缩放也只需改这一处）。
   ({double scale, Offset origin}) mapTransform() {
     final MindMapLayout l = layout;
     if (l.size.width <= 0 || l.size.height <= 0) {
-      return (scale: 0, origin: Offset.zero);
+      return (scale: 1, origin: rect.topLeft);
     }
-    final double s = math.min(
-      rect.width / l.size.width,
-      rect.height / l.size.height,
-    );
-    if (s <= 0) return (scale: 0, origin: Offset.zero);
     return (
-      scale: s,
+      scale: 1,
       origin: Offset(
-        rect.left + (rect.width - l.size.width * s) / 2,
-        rect.top + (rect.height - l.size.height * s) / 2,
+        rect.left + (rect.width - l.size.width) / 2,
+        rect.top + (rect.height - l.size.height) / 2,
       ),
     );
+  }
+
+  /// 把 [rect] 撑到至少能装下当前布局（围绕中心扩张；只增不减）。
+  ///
+  /// 固定世界尺寸后边界框必须罩住内容，否则 hitTest / 选中框会比节点还小。
+  /// 调用时机：树新增节点（`editMindNode`）、AI 建图、旧存档载入。
+  void ensureRectFitsLayout() {
+    final Size l = layout.size;
+    if (l.width <= 0 || l.height <= 0) return;
+    final double w = math.max(rect.width, l.width);
+    final double h = math.max(rect.height, l.height);
+    if (w == rect.width && h == rect.height) return;
+    rect = Rect.fromCenter(center: rect.center, width: w, height: h);
   }
 
   /// 世界坐标命中哪个节点（命中框 = 节点自然矩形经等比缩放后）。
@@ -293,18 +316,13 @@ class MindMapItem extends CanvasItem {
     }
     final MindMapLayout l = layout;
     if (l.size.width <= 0 || l.size.height <= 0) return;
-    // 等比缩放到 rect 并在其中居中（非等比会把节点拉变形）。
-    final double s = math.min(
-      rect.width / l.size.width,
-      rect.height / l.size.height,
-    );
-    if (s <= 0) return;
+    // 自然坐标 == 世界坐标（不再按 rect 等比缩放）：固定世界字号的统一规则，
+    // 只把布局在 rect 内居中（origin 与 nodeRect/nodeAt/编辑浮层同源）。
+    final ({double scale, Offset origin}) t = mapTransform();
+    if (t.scale <= 0) return;
     canvas.save();
-    canvas.translate(
-      rect.left + (rect.width - l.size.width * s) / 2,
-      rect.top + (rect.height - l.size.height * s) / 2,
-    );
-    canvas.scale(s);
+    canvas.translate(t.origin.dx, t.origin.dy);
+    canvas.scale(t.scale);
     _paintBranches(canvas, base);
     _paintNodes(canvas, base, marked);
     canvas.restore();

@@ -113,6 +113,9 @@ AiApplyResult applyAiActions(
               ],
             ),
           );
+          // 固定世界字号后不再按 rect 等比缩放：AI 给的 rect 可能装不下这棵树，
+          // 先撑到能装下布局再落账。
+          map.ensureRectFitsLayout();
           doc.addItem(map);
           created.add(map);
           applied++;

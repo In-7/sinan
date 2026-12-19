@@ -268,6 +268,8 @@ class CanvasController extends ChangeNotifier {
     }
     if (newNode == null && !removed) return null;
     item.invalidateLayout();
+    // 固定世界字号后布局不再缩进 rect ⇒ 树变大时把 rect 撑到装得下（只增不减）。
+    item.ensureRectFitsLayout();
     document.updateMindMapTree(itemId, oldRoot, item.root.clone());
     // 编辑态由调用方管理（它先 commit/cancel 再重进新节点）。
     return newNode?.id;
@@ -1735,7 +1737,12 @@ class CanvasController extends ChangeNotifier {
     if (CanvasHandles.hitMove(cornersScreen, screenPoint)) {
       return (kind: _GripKind.move, handle: null);
     }
-    final CanvasHandle? h = CanvasHandles.hitTest(cornersScreen, screenPoint);
+    // 角点缩放手柄：仅当所选块**都**支持缩放（canResize）。导图固定世界字号/
+    // 节点尺寸 ⇒ canResize=false ⇒ 不参与角点缩放（叠加选择含导图则整组不缩）。
+    final bool resizable = sel.every((CanvasItem it) => it.canResize);
+    final CanvasHandle? h = resizable
+        ? CanvasHandles.hitTest(cornersScreen, screenPoint)
+        : null;
     if (h != null) return (kind: _GripKind.corner, handle: h);
     return null;
   }
@@ -1889,15 +1896,23 @@ class CanvasController extends ChangeNotifier {
     MediaResolver? media,
     AiGenerator? generator,
     String Function()? newBlockId,
-  }) => CanvasController(
-    camera: CanvasCamera.fromJson(j['camera'] as Map<String, dynamic>),
-    document: CanvasDocument.fromJson(
+  }) {
+    final CanvasDocument document = CanvasDocument.fromJson(
       j['document'] as Map<String, dynamic>,
       media: media,
-    ),
-    generator: generator ?? const LocalStubGenerator(),
-    newBlockId: newBlockId,
-  );
+    );
+    // 旧存档兜底（2026-12-17）：导图改为固定世界字号后不再按 rect 等比缩放；
+    // 老画布里 rect 可能比自然布局小 ⇒ 载入时撑到装得下（零迁移，内存几何自愈）。
+    for (final CanvasItem item in document.items) {
+      if (item is MindMapItem) item.ensureRectFitsLayout();
+    }
+    return CanvasController(
+      camera: CanvasCamera.fromJson(j['camera'] as Map<String, dynamic>),
+      document: document,
+      generator: generator ?? const LocalStubGenerator(),
+      newBlockId: newBlockId,
+    );
+  }
 
   /// 公开封装 [notifyListeners]，供视图层（如图片懒加载完成）在外部触发重绘
   /// —— [notifyListeners] 本身为 protected，不能在视图里直接调用。
